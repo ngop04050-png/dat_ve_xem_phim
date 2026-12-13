@@ -1,0 +1,9 @@
+
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://dat-ve-xem-phim-9ror.onrender.com/api/:path*"
+    }
+  ]
+}
