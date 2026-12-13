@@ -1,0 +1,646 @@
+{
+  "datasetName": "CINEPULSE Vietnam Cinema Seed Dataset",
+  "version": "1.0.0",
+  "researchedAt": "2026-12-12",
+  "locale": "vi-VN",
+  "currency": "VND",
+  "notes": [
+    "Status and release dates reflect public listings checked on 2026-12-12 and may change.",
+    "null means the field was not verified from the cited sources; do not invent values.",
+    "posterUrl, backdropUrl and trailerUrl are null until a direct authorized asset URL is verified.",
+    "Some current/upcoming status classifications are based on current cinema listing pages; recheck with the exhibitor before publishing."
+  ],
+  "movies": [
+    {
+      "id": "phi-vu-bong-tuyet-vang",
+      "title": "Phi Vụ Bông Tuyết Vàng",
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "now_showing",
+      "releaseDate": "2026-12-11",
+      "runtimeMinutes": 85,
+      "ageRating": "T16",
+      "genres": [
+        "Hài",
+        "Hành động"
+      ],
+      "director": [
+        "Dương Khắc Linh",
+        "Phạm Hồ Sơn"
+      ],
+      "cast": [
+        "Steven Nguyễn",
+        "Vân Trang",
+        "Peter Phạm",
+        "NSND Kim Xuân",
+        "Đình Khang"
+      ],
+      "synopsis": "Đêm Giáng sinh, một phiên đấu giá món bảo vật Bông Tuyết Vàng trên du thuyền bị một nhóm cướp tấn công, biến buổi lễ thành cuộc chiến tìm đường thoát.",
+      "posterUrl": "/images/phi-vu-bong-tuyet-vang.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/phi-vu-bong-tuyet-vang-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/phi-vu-bong-tuyet-vang/",
+        "https://xemodau.com/phim-chieu-rap",
+        "https://www.youtube.com/watch?v=mbUIutlu4NI",
+        "https://www.vietphucinema.com/phim/phi-vu-bong-tuyet-vang.htm"
+      ],
+      "verificationNote": "Galaxy Cinema xác nhận thời lượng, phân loại, thể loại, đạo diễn, diễn viên và nội dung; lịch phát hành rộng rãi 11/12."
+    },
+    {
+      "id": "me-min-giao-keo-voi-quy",
+      "title": "Mẹ Mìn: Giao Kèo Với Quỷ",
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "now_showing",
+      "releaseDate": "2026-12-02",
+      "runtimeMinutes": 112,
+      "ageRating": "T18",
+      "genres": [
+        "Giật gân",
+        "Tâm lý"
+      ],
+      "director": [
+        "Jack Carry On"
+      ],
+      "cast": [
+        "Minh Hằng",
+        "Nhật Kim Anh",
+        "Khương Lê",
+        "Rima Thanh Vy"
+      ],
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/m/_/m_m_n_-_payoff_poster_-_kc_02122026.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/me-min-giao-keo-voi-quy-trailer.mp4",
+      "rating": 8.4,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/me-min/",
+        "https://xemodau.com/phim-chieu-rap",
+        "https://www.youtube.com/watch?v=LXw_kD_YTD0",
+        "https://www.cgv.vn/default/me-min.html"
+      ],
+      "verificationNote": "Galaxy Cinema xác nhận thông tin phim; danh sách rạp cập nhật 12/12 ghi nhận đang chiếu."
+    },
+    {
+      "id": "trai-giam-hanh-phuc",
+      "title": "Trại Giam Hạnh Phúc",
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "now_showing",
+      "releaseDate": "2026-11-18",
+      "runtimeMinutes": 127,
+      "ageRating": "T16",
+      "genres": [
+        "Hài",
+        "Tình cảm",
+        "Gia đình"
+      ],
+      "director": [
+        "Trung Lùn"
+      ],
+      "cast": [
+        "Tuấn Trần",
+        "Ma Ran Đô",
+        "Lương Thế Thành",
+        "Tiến Luật",
+        "Hoàng Phi"
+      ],
+      "synopsis": "Phúc, một giáo viên hiền lành, vào tù khi cố cứu em gái. Trong môi trường khắc nghiệt, anh dần tạo ra sự thay đổi tích cực giữa những người cùng cảnh ngộ.",
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/3/5/350x495-tghp_1.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/trai-giam-hanh-phuc-trailer.mp4",
+      "rating": 9.5,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/trai-giam-hanh-phuc/",
+        "https://xemodau.com/phim-chieu-rap",
+        "https://www.youtube.com/watch?v=4ijqx0q6aLY",
+        "https://www.cgv.vn/default/trai-giam-hanh-phuc.html"
+      ],
+      "verificationNote": "Galaxy Cinema xác nhận metadata và nội dung; lịch rạp cập nhật 12/12 ghi nhận đang chiếu."
+    },
+    {
+      "id": "pororo-giai-cuu-lau-dai-banh-keo",
+      "title": "Pororo: Giải Cứu Lâu Đài Bánh Kẹo",
+      "originalTitle": null,
+      "country": "Hàn Quốc",
+      "status": "now_showing",
+      "releaseDate": "2026-12-11",
+      "runtimeMinutes": 72,
+      "ageRating": null,
+      "genres": [
+        "Gia đình",
+        "Giả tưởng",
+        "Hoạt hình"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "/images/pororo-giai-cuu-lau-dai-banh-keo.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/pororo-giai-cuu-lau-dai-banh-keo-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://xemodau.com/phim-chieu-rap",
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://www.youtube.com/watch?v=2n-a2H52Kq4"
+      ],
+      "verificationNote": "Tên, thời lượng, thể loại và ngày chiếu được ghi nhận trong lịch rạp tổng hợp; đạo diễn/diễn viên chưa xác minh."
+    },
+    {
+      "id": "don-hang-ma-am",
+      "title": "Đơn Hàng Ma Ám",
+      "originalTitle": null,
+      "country": null,
+      "status": "now_showing",
+      "releaseDate": "2026-12-11",
+      "runtimeMinutes": 98,
+      "ageRating": null,
+      "genres": [
+        "Bí ẩn",
+        "Kinh dị"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "/images/don-hang-ma-am.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "https://www.youtube.com/embed/7ewLUjo4ZMk",
+      "rating": null,
+      "sourceUrls": [
+        "https://xemodau.com/phim-chieu-rap",
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://www.youtube.com/watch?v=7ewLUjo4ZMk"
+      ],
+      "verificationNote": "Tên, thể loại, thời lượng và ngày chiếu theo lịch tổng hợp; các trường khác chưa xác minh."
+    },
+    {
+      "id": "con-mat-thu-ba",
+      "title": "Con Mắt Thứ Ba",
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "now_showing",
+      "releaseDate": "2026-12-03",
+      "runtimeMinutes": 125,
+      "ageRating": "T18",
+      "genres": [
+        "Kinh dị"
+      ],
+      "director": [
+        "Hàm Trần"
+      ],
+      "cast": [
+        "Đoàn Minh Anh",
+        "Quang Tuấn",
+        "Trần Nghĩa",
+        "Ngọc Phước",
+        "Ba Tây"
+      ],
+      "synopsis": null,
+      "posterUrl": "/images/con-mat-thu-ba.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/con-mat-thu-ba-trailer.mp4",
+      "rating": 8.2,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/con-mat-thu-ba/",
+        "https://xemodau.com/phim-chieu-rap",
+        "https://www.youtube.com/watch?v=ygQ2JIRJ0EU"
+      ],
+      "verificationNote": "Galaxy Cinema xác nhận metadata; trang lịch rạp ghi nhận đang chiếu."
+    },
+    {
+      "id": "khoi-nguyen-giang-sinh",
+      "title": "Khởi Nguyên Giáng Sinh",
+      "originalTitle": null,
+      "country": null,
+      "status": "now_showing",
+      "releaseDate": "2026-12-11",
+      "runtimeMinutes": 115,
+      "ageRating": null,
+      "genres": [
+        "Bí ẩn",
+        "Chính kịch"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "/images/khoi-nguyen-giang-sinh.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/khoi-nguyen-giang-sinh-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://xemodau.com/phim-chieu-rap",
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://www.youtube.com/watch?v=r6T8UmD3Yrs"
+      ],
+      "verificationNote": "Lịch tổng hợp xác nhận tên, thể loại và ngày chiếu; chưa có metadata khác đủ nguồn."
+    },
+    {
+      "id": "nguoi-mot-nha",
+      "title": "Người Một Nhà",
+      "originalTitle": null,
+      "country": null,
+      "status": "now_showing",
+      "releaseDate": "2026-12-11",
+      "runtimeMinutes": 110,
+      "ageRating": null,
+      "genres": [
+        "Chính kịch",
+        "Hình sự"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "/images/nguoi-mot-nha.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/nguoi-mot-nha-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://xemodau.com/phim-chieu-rap",
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://www.youtube.com/watch?v=wAnLqwMYRrw"
+      ],
+      "verificationNote": "Lịch rạp cập nhật 12/12 ghi nhận đang chiếu; các trường đạo diễn/diễn viên chưa xác minh."
+    },
+    {
+      "id": "madoka-walpurgisnacht",
+      "title": "Ma Pháp Thiếu Nữ Madoka Magica: Walpurgisnacht Trỗi Dậy",
+      "isPublished": false,
+      "originalTitle": "Puella Magi Madoka Magica the Movie: Walpurgisnacht Rising",
+      "country": "Nhật Bản",
+      "status": "now_showing",
+      "releaseDate": "2026-12-11",
+      "runtimeMinutes": 120,
+      "ageRating": null,
+      "genres": [
+        "Bí ẩn",
+        "Chính kịch",
+        "Giả tưởng"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": null,
+      "backdropUrl": null,
+      "trailerUrl": "https://www.youtube.com/embed/TGxyrO-27dQ",
+      "rating": null,
+      "sourceUrls": [
+        "https://xemodau.com/phim-chieu-rap",
+        "https://moveek.com/phim-thang-12-2026/",
+        "https://www.youtube.com/watch?v=TGxyrO-27dQ"
+      ],
+      "verificationNote": "Tên, thời lượng, thể loại và ngày chiếu được ghi nhận trong lịch rạp tổng hợp; trường đoàn phim chưa xác minh."
+    },
+    {
+      "id": "bat-ca-ba-tay",
+      "title": "Bắt Cá Ba Tay",
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "now_showing",
+      "releaseDate": "2026-12-03",
+      "runtimeMinutes": 119,
+      "ageRating": "T16",
+      "genres": [
+        "Tình cảm",
+        "Hài"
+      ],
+      "director": [
+        "Như Trang"
+      ],
+      "cast": [
+        "Thúy Ngân",
+        "Steven Nguyễn",
+        "Ngô Kiến Huy",
+        "Otis"
+      ],
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/s/p/special_bc3t_cinema.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/bat-ca-ba-tay-trailer.mp4",
+      "rating": 8.5,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/bat-ca-ba-tay/",
+        "https://xemodau.com/phim-chieu-rap",
+        "https://www.youtube.com/watch?v=R5t_0rwVWKs",
+        "https://www.cgv.vn/default/bat-ca-ba-tay.html"
+      ],
+      "verificationNote": "Galaxy Cinema xác nhận metadata; lịch rạp cập nhật 12/12 ghi nhận đang chiếu."
+    },
+    {
+      "id": "uranus-2324-special",
+      "title": "Uranus 2324 (Phiên Bản Đặc Biệt)",
+      "originalTitle": "Uranus 2324",
+      "country": "Thái Lan",
+      "status": "now_showing",
+      "releaseDate": "2026-12-11",
+      "runtimeMinutes": 148,
+      "ageRating": null,
+      "genres": [
+        "Chính kịch",
+        "Khoa học viễn tưởng",
+        "Tình cảm"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/4/7/470wx700h-uranus.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/uranus-2324-special-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://xemodau.com/phim-chieu-rap",
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://www.youtube.com/watch?v=VSyvZWk8pmU",
+        "https://www.cgv.vn/default/uranus-2324.html"
+      ],
+      "verificationNote": "Lịch tổng hợp xác nhận bản đặc biệt, thời lượng và thể loại; đoàn phim chưa xác minh cho bản phát hành này."
+    },
+    {
+      "id": "avengers-ngay-tan-the",
+      "title": "Avengers: Ngày Tận Thế",
+      "originalTitle": "Avengers: Doomsday",
+      "country": "Mỹ",
+      "status": "upcoming",
+      "releaseDate": "2026-12-18",
+      "runtimeMinutes": 150,
+      "ageRating": "T13",
+      "genres": [
+        "Hành động",
+        "Giả tưởng",
+        "Phiêu lưu"
+      ],
+      "director": [
+        "Anthony Russo",
+        "Joe Russo"
+      ],
+      "cast": [
+        "Robert Downey Jr.",
+        "Pedro Pascal",
+        "Chris Hemsworth",
+        "Patrick Stewart",
+        "Chris Evans",
+        "Ian McKellen",
+        "Florence Pugh",
+        "Elizabeth Olsen",
+        "Tom Hiddleston"
+      ],
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/0/3/03_ap_payoff_1sht_notitle_vie.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/avengers-ngay-tan-the-trailer.mp4",
+      "rating": 9.3,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/avengers-doomsday/",
+        "https://cinematone.info/movies/schedule/2026-12.htm",
+        "https://www.youtube.com/watch?v=irVNGjRFZGk",
+        "https://www.cgv.vn/default/avengers-doomsday.html"
+      ],
+      "verificationNote": "Galaxy Cinema có trang phim với metadata; ngày chiếu 18/12 theo lịch phát hành tổng hợp. Điểm đánh giá trên trang rạp là điểm người dùng, không phải điểm chuyên môn."
+    },
+    {
+      "id": "dune-hanh-tinh-cat-phan-ba",
+      "title": "Dune: Hành Tinh Cát – Phần Ba",
+      "originalTitle": "Dune: Part Three",
+      "country": "Mỹ",
+      "status": "upcoming",
+      "releaseDate": "2026-12-18",
+      "runtimeMinutes": 150,
+      "ageRating": "T16",
+      "genres": [
+        "Giả tưởng",
+        "Hành động"
+      ],
+      "director": [
+        "Denis Villeneuve"
+      ],
+      "cast": [
+        "Timothée Chalamet",
+        "Zendaya",
+        "Rebecca Ferguson",
+        "Anya Taylor-Joy",
+        "Robert Pattinson"
+      ],
+      "synopsis": null,
+      "posterUrl": "/images/dune-part-three.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/dune-part-three-final-trailer.mp4",
+      "rating": 8.6,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/dune-3/",
+        "https://cinematone.info/movies/schedule/2026-12.htm",
+        "https://www.youtube.com/watch?v=uJqaGLmZpGo"
+      ],
+      "verificationNote": "Galaxy Cinema ghi metadata; lịch phát hành Cinematone ghi 18/12. Trang Galaxy có dữ liệu ngày/đánh giá cập nhật khác thời điểm, cần kiểm tra lại sát ngày chiếu."
+    },
+    {
+      "id": "huyet-thong",
+      "title": "Huyết Thống",
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "upcoming",
+      "releaseDate": "2026-12-25",
+      "runtimeMinutes": null,
+      "ageRating": null,
+      "genres": [
+        "Kinh dị"
+      ],
+      "director": [
+        "Đinh Đức Thiện"
+      ],
+      "cast": [
+        "Quang Tuấn",
+        "Quách Ngọc Ngoan"
+      ],
+      "synopsis": "Tâm, một bác sĩ tin vào y học, và Liêm, một thầy pháp tin vào luật nhân quả, cùng tìm cách cứu một bé gái; hành trình đánh thức một oán linh nguy hiểm.",
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/3/5/350x495-ht_1.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/huyet-thong-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/huyet-thong/",
+        "https://moveek.com/phim-thang-12-2026/",
+        "https://www.youtube.com/watch?v=j8mZJAXmJKM",
+        "https://www.cgv.vn/default/huyet-thong.html"
+      ],
+      "verificationNote": "Galaxy Cinema xác nhận đạo diễn, diễn viên, thể loại, nội dung và ngày dự kiến 25/12; thời lượng chưa công bố."
+    },
+    {
+      "id": "jumanji-the-gioi-dao-chieu",
+      "title": "Jumanji: Thế Giới Đảo Chiều",
+      "isPublished": false,
+      "originalTitle": "Jumanji: Open World",
+      "country": "Mỹ",
+      "status": "upcoming",
+      "releaseDate": "2026-12-25",
+      "runtimeMinutes": null,
+      "ageRating": null,
+      "genres": [
+        "Hành động",
+        "Phiêu lưu"
+      ],
+      "director": [
+        "Jake Kasdan"
+      ],
+      "cast": [
+        "Dwayne Johnson",
+        "Jack Black",
+        "Kevin Hart",
+        "Karen Gillan"
+      ],
+      "synopsis": "Nhóm nhân vật tái hợp khi thế giới Jumanji vượt khỏi màn hình trò chơi và đưa những hiểm nguy vào thế giới thực.",
+      "posterUrl": null,
+      "backdropUrl": null,
+      "trailerUrl": "https://www.youtube.com/embed/zhApeaHMvfs",
+      "rating": null,
+      "sourceUrls": [
+        "https://www.galaxycine.vn/dat-ve/jumanji-open-world/",
+        "https://moveek.com/phim-thang-12-2026/",
+        "https://www.youtube.com/watch?v=zhApeaHMvfs"
+      ],
+      "verificationNote": "Galaxy Cinema xác nhận metadata, nội dung và ngày dự kiến 25/12; thời lượng chưa công bố."
+    },
+    {
+      "id": "muong-thu-banh-quy",
+      "title": "Muông Thú Bánh Quy",
+      "originalTitle": null,
+      "country": null,
+      "status": "upcoming",
+      "releaseDate": "2026-12-25",
+      "runtimeMinutes": null,
+      "ageRating": null,
+      "genres": [
+        "Hoạt hình",
+        "Phiêu lưu"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/4/7/470wx700h-animal_1.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/muong-thu-banh-quy-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://moveek.com/phim-thang-12-2026/",
+        "https://www.youtube.com/watch?v=OU3uPsbAOug",
+        "https://www.cgv.vn/default/dream-animals.html"
+      ],
+      "verificationNote": "Tên, thể loại và ngày dự kiến được hai lịch tổng hợp liệt kê; chưa xác minh metadata khác."
+    },
+    {
+      "id": "nguoi-me-xau",
+      "title": "Người Mẹ Xấu",
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "upcoming",
+      "releaseDate": "2026-12-31",
+      "runtimeMinutes": null,
+      "ageRating": null,
+      "genres": [
+        "Hành động",
+        "Chính kịch"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/3/5/350x495-nmx.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "https://www.youtube.com/embed/QLm7mOWij8s",
+      "rating": null,
+      "sourceUrls": [
+        "https://phimmoi.com.vn/vn/phim-chieu-rap",
+        "https://moveek.com/sap-chieu/?genre=all&language=vietnamese",
+        "https://www.youtube.com/watch?v=QLm7mOWij8s",
+        "https://www.cgv.vn/default/nguoi-me-xau.html"
+      ],
+      "verificationNote": "Tên, quốc gia, thể loại và ngày dự kiến 31/12 được lịch phim liệt kê; đạo diễn, diễn viên và thời lượng chưa xác minh."
+    },
+    {
+      "id": "wildwood-loi-tien-tri-cua-khu-rung",
+      "title": "Wildwood: Lời Tiên Tri Của Khu Rừng",
+      "originalTitle": "Wildwood",
+      "country": null,
+      "status": "now_showing",
+      "releaseDate": "2026-12-04",
+      "runtimeMinutes": null,
+      "ageRating": "T13",
+      "genres": [
+        "Hoạt hình",
+        "Phiêu lưu",
+        "Giả tưởng"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/p/o/poster_art_2_khu_rung_thieng_4.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "https://www.youtube.com/embed/dtr5JL1zkiM",
+      "rating": null,
+      "sourceUrls": [
+        "https://cinematone.info/movies/schedule/2026-12.htm",
+        "https://moveek.com/dang-chieu/",
+        "https://www.youtube.com/watch?v=dtr5JL1zkiM",
+        "https://www.cgv.vn/default/wildwood.html"
+      ],
+      "verificationNote": "Lịch phát hành và danh sách phim đang chiếu xác nhận tên/ngày; thời lượng và đoàn phim chưa xác minh."
+    },
+    {
+      "id": "tuy-dao-doc-hanh",
+      "title": "Túy Đao Độc Hành",
+      "isPublished": false,
+      "originalTitle": null,
+      "country": "Việt Nam",
+      "status": "now_showing",
+      "releaseDate": "2026-12-04",
+      "runtimeMinutes": null,
+      "ageRating": null,
+      "genres": [
+        "Hành động",
+        "Võ thuật",
+        "Cổ trang"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": null,
+      "backdropUrl": null,
+      "trailerUrl": "https://www.youtube.com/embed/h7RzNcGgDvg",
+      "rating": null,
+      "sourceUrls": [
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://moveek.com/phim-thang-12-2026/",
+        "https://www.youtube.com/watch?v=h7RzNcGgDvg"
+      ],
+      "verificationNote": "Lịch tổng hợp xác nhận tên, ngày và thể loại; các trường khác chưa xác minh."
+    },
+    {
+      "id": "look-back-lieu-ta-co-dam-nhin-lai",
+      "title": "Look Back: Liệu Ta Có Dám Nhìn Lại",
+      "originalTitle": "Look Back",
+      "country": "Nhật Bản",
+      "status": "now_showing",
+      "releaseDate": "2026-12-04",
+      "runtimeMinutes": null,
+      "ageRating": null,
+      "genres": [
+        "Chính kịch",
+        "Tâm lý"
+      ],
+      "director": null,
+      "cast": null,
+      "synopsis": null,
+      "posterUrl": "https://static-cgv.vncdn.vn/media/catalog/product/cache/1/image/c5f0a1eff4c394a251036189ccddaacd/p/o/poster_lookback_.jpg",
+      "backdropUrl": null,
+      "trailerUrl": "/videos/look-back-lieu-ta-co-dam-nhin-lai-trailer.mp4",
+      "rating": null,
+      "sourceUrls": [
+        "https://fpt.vn/tin-tuc/phim-chieu-rap-thang-12-2026-16178.html",
+        "https://moveek.com/phim-thang-12-2026/",
+        "https://www.youtube.com/watch?v=8Va_ZkhegrM",
+        "https://www.cgv.vn/default/look-back.html"
+      ],
+      "verificationNote": "Lịch tổng hợp xác nhận tên và ngày phát hành tại Việt Nam; chưa xác minh thời lượng/đoàn phim cho đợt chiếu này."
+    }
+  ]
+}
