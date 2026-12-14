@@ -3,6 +3,8 @@ import './App.css'
 import { AccountPage, AuthPage } from './AccountPages.jsx'
 import { useAuth } from './auth/AuthContext.jsx'
 import { authenticatedRequest } from './services/api.js'
+import TrailerPlayer from './TrailerPlayer.jsx'
+import { getMovieTrailerSources } from './services/trailers.js'
 
 const Icon = ({ name, size = 20 }) => {
   const paths = {
@@ -71,39 +73,6 @@ const generateBookingDates = (startDate) => Array.from({ length: 14 }, (_, offse
   return { value, ...getBookingDateDetails(value), showtimes: SHOWTIME_OPTIONS }
 })
 
-const getYouTubeEmbedUrl = (url) => {
-  if (typeof url !== 'string') return null
-
-  let parsedUrl
-  try {
-    parsedUrl = new URL(url)
-  } catch {
-    return null
-  }
-
-  if (parsedUrl.protocol !== 'https:') return null
-
-  const host = parsedUrl.hostname.toLowerCase()
-  let videoId = null
-  if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com') {
-    if (parsedUrl.pathname === '/watch') {
-      videoId = parsedUrl.searchParams.get('v')
-    } else {
-      const match = parsedUrl.pathname.match(/^\/embed\/([A-Za-z0-9_-]{11})\/?$/)
-      videoId = match ? match[1] : null
-    }
-  } else if (host === 'youtu.be' || host === 'www.youtu.be') {
-    const match = parsedUrl.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/)
-    videoId = match ? match[1] : null
-  }
-
-  return typeof videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(videoId)
-    ? `https://www.youtube.com/embed/${videoId}`
-    : null
-}
-
-const isDirectVideoUrl = (url) => typeof url === 'string' && /\.(mp4|webm|ogg)(?:[?#].*)?$/i.test(url)
-
 const getStatusLabel = (status) => {
   if (status === 'now_showing') return 'ĐANG CHIẾU'
   if (status === 'upcoming') return 'SẮP CHIẾU'
@@ -136,7 +105,8 @@ function MovieCards({ movies, onDetail, onBook }) {
 }
 
 function HomeMovieCard({ movie, onDetail, onBook, onTrailer }) {
-  const hasTrailer = Boolean(getYouTubeEmbedUrl(movie.trailerUrl) || isDirectVideoUrl(movie.trailerUrl))
+  const { videoUrl, youtubeVideoId } = getMovieTrailerSources(movie)
+  const hasTrailer = Boolean(videoUrl || youtubeVideoId)
 
   return (
     <article className="home-movie-card">
@@ -485,13 +455,12 @@ function App() {
 
   const detailMatch = pathname.match(/^\/movies\/([^/]+)$/)
   const detailMovie = detailMatch ? movies.find((movie) => String(movie.id) === detailMatch[1]) : null
-  const detailTrailerEmbedUrl = detailMovie ? getYouTubeEmbedUrl(detailMovie.trailerUrl) : null
-  const detailTrailerVideoUrl = detailMovie && isDirectVideoUrl(detailMovie.trailerUrl) ? detailMovie.trailerUrl : null
-  const trailerModalEmbedUrl = trailerMovie ? getYouTubeEmbedUrl(trailerMovie.trailerUrl) : null
-  const trailerModalVideoUrl = trailerMovie && isDirectVideoUrl(trailerMovie.trailerUrl) ? trailerMovie.trailerUrl : null
+  const detailTrailerSources = detailMovie ? getMovieTrailerSources(detailMovie) : null
+  const detailHasTrailer = Boolean(detailTrailerSources?.videoUrl || detailTrailerSources?.youtubeVideoId)
   const bookingMatch = pathname.match(/^\/booking\/([^/]+)$/)
   const bookingMovie = bookingMatch ? movies.find((movie) => String(movie.id) === bookingMatch[1]) : null
   const activeMovie = bookingMovie || detailMovie || selectedMovie
+  const activeTrailerSources = activeMovie ? getMovieTrailerSources(activeMovie) : null
   const availableDates = bookingDates.filter((date) => date.value >= todayDate && date.showtimes.length > 0)
   const selectedDateOption = availableDates.find((date) => date.value === selectedDate)
   const availableShowtimes = selectedDateOption?.showtimes ?? []
@@ -944,7 +913,7 @@ function App() {
             </div>
             <section className="trailer-section">
               <h2>Trailer</h2>
-              {detailTrailerEmbedUrl || detailTrailerVideoUrl ? (
+              {detailHasTrailer ? (
                 <button className="secondary trailer-open-button" type="button" onClick={(event) => openTrailer(detailMovie, event)}>
                   Xem trailer
                 </button>
@@ -982,7 +951,7 @@ function App() {
                   </div>
                   <div className="home-hero-actions">
                     <button className="home-primary" type="button" onClick={() => openBooking(activeMovie)}>Đặt vé <Icon name="arrow" size={18} /></button>
-                    {getYouTubeEmbedUrl(activeMovie.trailerUrl) || isDirectVideoUrl(activeMovie.trailerUrl)
+                    {(activeTrailerSources?.videoUrl || activeTrailerSources?.youtubeVideoId)
                       ? <button className="home-trailer-button" type="button" onClick={(event) => openTrailer(activeMovie, event)}><span className="home-play-mark" />Xem trailer</button>
                       : <button className="home-trailer-button" type="button" onClick={() => navigate(`/movies/${activeMovie.id}`)}>Chi tiết phim</button>}
                   </div>
@@ -1363,31 +1332,7 @@ function App() {
               </button>
             </header>
             <div className="trailer-modal-player">
-              {trailerModalState === 'open' && trailerModalEmbedUrl ? (
-                <iframe
-                  title={`Trailer ${trailerMovie.title}`}
-                  src={`${trailerModalEmbedUrl}?autoplay=1`}
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  allow="autoplay; accelerometer; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-              ) : trailerModalState === 'open' && trailerModalVideoUrl ? (
-                <video
-                  autoPlay
-                  controls
-                  preload="metadata"
-                  muted={false}
-                  ref={(element) => {
-                    if (element) {
-                      element.muted = false
-                      element.volume = 1
-                    }
-                  }}
-                  src={trailerModalVideoUrl}
-                >
-                  Trình duyệt không hỗ trợ phát video.
-                </video>
-              ) : null}
+              {trailerModalState === 'open' && <TrailerPlayer key={trailerMovie.id} movie={trailerMovie} />}
             </div>
           </section>
         </div>

@@ -256,8 +256,14 @@
 .trailer-modal-close { flex: 0 0 40px; width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font-size: 26px; line-height: 1; cursor: pointer; transition: background var(--duration) var(--ease), border-color var(--duration) var(--ease); }
 .trailer-modal-close:hover { background: var(--color-surface-raised); border-color: rgba(255,255,255,.2); }
 .trailer-modal-close:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.trailer-modal-player { width: 100%; aspect-ratio: 16 / 9; background: #000; }
+.trailer-modal-player { width: 100%; min-height: 200px; aspect-ratio: 16 / 9; background: #000; }
 .trailer-modal-player iframe, .trailer-modal-player video { display: block; width: 100%; height: 100%; border: 0; background: #000; }
+.trailer-player-frame { position: relative; width: 100%; height: 100%; min-height: 200px; }
+.trailer-player-host { width: 100%; height: 100%; min-height: 200px; }
+.trailer-player-status { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: rgba(0,0,0,.72); color: var(--color-secondary); text-align: center; pointer-events: none; }
+.trailer-player-spinner { width: 22px; height: 22px; flex: 0 0 22px; border: 2px solid rgba(255,255,255,.3); border-top-color: var(--color-text); border-radius: 50%; animation: trailer-player-spin 700ms linear infinite; }
+.trailer-unavailable { height: 100%; margin: 0; display: grid; place-items: center; padding: 24px; color: var(--color-secondary); text-align: center; }
+@keyframes trailer-player-spin { to { transform: rotate(360deg); } }
 @keyframes trailer-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes trailer-backdrop-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes trailer-modal-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
