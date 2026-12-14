@@ -5,6 +5,7 @@ import { useAuth } from './auth/AuthContext.jsx'
 import { authenticatedRequest } from './services/api.js'
 import TrailerPlayer from './TrailerPlayer.jsx'
 import { getMovieTrailerSources } from './services/trailers.js'
+import movieSeed from '../data/cinepulse-vietnam-movies-20.json'
 
 const Icon = ({ name, size = 20 }) => {
   const paths = {
@@ -22,6 +23,10 @@ const Icon = ({ name, size = 20 }) => {
 }
 
 const getGenres = (movie) => Array.isArray(movie.genres) ? movie.genres : []
+
+const fallbackMovies = Array.isArray(movieSeed.movies)
+  ? movieSeed.movies.filter((movie) => movie.isPublished !== false && typeof movie.posterUrl === 'string' && movie.posterUrl.trim())
+  : []
 
 const formatRuntime = (minutes) => {
   if (!Number.isFinite(minutes)) return 'Chưa cập nhật'
@@ -326,11 +331,11 @@ function AdminPage({ user, onNavigate }) {
 
 function App() {
   const { user, loading: authLoading, signOut } = useAuth()
-  const [movies, setMovies] = useState([])
-  const [moviesLoading, setMoviesLoading] = useState(true)
+  const [movies, setMovies] = useState(() => fallbackMovies)
+  const [moviesLoading, setMoviesLoading] = useState(() => fallbackMovies.length === 0)
   const [moviesError, setMoviesError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
-  const [selectedMovie, setSelectedMovie] = useState(null)
+  const [selectedMovie, setSelectedMovie] = useState(() => fallbackMovies.find((movie) => movie.status === 'now_showing') ?? fallbackMovies[0] ?? null)
   const [selectedTime, setSelectedTime] = useState('19:30')
   const [todayDate] = useState(() => getLocalDateKey(new Date()))
   const [bookingDates] = useState(() => generateBookingDates(getLocalDateKey(new Date())))
@@ -384,7 +389,8 @@ function App() {
         }
       })
       .catch((error) => {
-        if (active) setMoviesError(error.message || 'Đã xảy ra lỗi khi tải phim')
+        // Keep the bundled movie catalog visible if the API is waking up or temporarily unavailable.
+        if (active && !fallbackMovies.length) setMoviesError(error.message || 'Đã xảy ra lỗi khi tải phim')
       })
       .finally(() => {
         if (active) setMoviesLoading(false)
@@ -606,7 +612,7 @@ function App() {
 
   const reloadMovies = () => {
     setMoviesError('')
-    setMoviesLoading(true)
+    if (!movies.length) setMoviesLoading(true)
     setLoadAttempt((attempt) => attempt + 1)
   }
 
