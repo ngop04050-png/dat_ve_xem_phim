@@ -7,6 +7,16 @@ import QRCode from 'qrcode'
 import TrailerPlayer from './TrailerPlayer.jsx'
 import { getMovieTrailerSources } from './services/trailers.js'
 import movieSeed from '../data/cinepulse-vietnam-movies-20.json'
+import {
+  CURRENT_SEAT_PRICE,
+  getBookingPriceDetails,
+} from '../booking-price.js'
+import {
+  MAX_CONSECUTIVE_PAYMENT_POLL_FAILURES,
+  nextPaymentPollFailureCount,
+  shouldPollPayosBooking,
+  shouldPollPayosRecovery,
+} from '../payment-polling.js'
 
 const Icon = ({ name, size = 20 }) => {
   const paths = {
@@ -15,6 +25,10 @@ const Icon = ({ name, size = 20 }) => {
     calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
     ticket: <><path d="M3 9a3 3 0 0 0 0 6v4h18v-4a3 3 0 0 0 0-6V5H3Z" /><path d="M13 5v14" /></>,
     arrow: <><path d="M5 12h14M14 7l5 5-5 5" /></>,
+    copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    alert: <><path d="M10.3 4.1 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4M12 17h.01" /></>,
   }
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -40,6 +54,40 @@ const formatValue = (value) => {
   if (Array.isArray(value)) return value.length ? value.join(', ') : 'Chưa cập nhật'
   return value === null || value === undefined || value === '' ? 'Chưa cập nhật' : String(value)
 }
+
+const formatPayosReceiptTime = (value) => {
+  if (!value) return 'Chưa cập nhật'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? formatValue(value) : date.toLocaleString('vi-VN')
+}
+
+const formatPayosAmount = (value) => (
+  Number.isSafeInteger(value) && value >= 0
+    ? `${value.toLocaleString('vi-VN')}đ`
+    : 'Chưa xác định'
+)
+
+const getPayosReconciliationStatus = (receipt) => {
+  if (!receipt.signedPayloadAvailable) return 'Thiếu payload có chữ ký'
+  if (receipt.lastReconciliation?.outcome === 'awaiting_reconciliation'
+    || receipt.latestResult === 'awaiting_reconciliation') return 'Chờ đối soát'
+  if (receipt.latestResult === 'conflict') return 'Có xung đột dữ liệu'
+  return 'Chờ xử lý'
+}
+
+const getPayosReconciliationReason = (reason) => ({
+  signed_payload_unavailable: 'Không có payload đã ký để xác minh.',
+  signature_verification_failed: 'Không xác minh được chữ ký webhook.',
+  receipt_identity_mismatch: 'Thông tin receipt không khớp payload.',
+  booking_mismatch: 'Booking không khớp đơn hàng PayOS.',
+  missing_booking: 'Không tìm thấy booking liên quan.',
+  payment_link_mismatch_or_unrecorded: 'paymentLinkId không khớp hoặc chưa được ghi nhận.',
+  transaction_reference_mismatch: 'Mã giao dịch không khớp.',
+  amount_mismatch: 'Số tiền giao dịch không khớp.',
+  late_payment: 'Booking đã hết hạn hoặc không còn ở trạng thái chờ.',
+  reconciliation_evidence_incomplete: 'Booking hoặc ghế không còn đủ điều kiện xác nhận.',
+  expiry_safety_margin: 'Giao dịch nằm trong khoảng an toàn gần thời điểm hết hạn.',
+}[reason] || (reason ? `Lý do: ${reason}` : 'Chưa có thông tin bổ sung.'))
 
 const formatReleaseDate = (date) => {
   const match = typeof date === 'string' && date.match(/^(\d{4})-(\d{2})-(\d{2})$/)
@@ -84,6 +132,43 @@ const getStatusLabel = (status) => {
   if (status === 'upcoming') return 'SẮP CHIẾU'
   return 'CHƯA CẬP NHẬT'
 }
+
+const getPayosTerminalState = (booking) => {
+  if (booking?.paymentMode !== 'PAYOS') return null
+  const paymentStatus = String(booking?.paymentStatus || '').toLowerCase()
+  const linkStatus = String(booking?.payosPayment?.status || '').toUpperCase()
+  if (booking?.status === 'expired' || paymentStatus === 'expired' || linkStatus === 'EXPIRED') {
+    return {
+      result: 'expired',
+      message: 'Payment link PayOS đã hết hạn. Đơn hàng này không thể tiếp tục thanh toán.',
+    }
+  }
+  if (booking?.status === 'cancelled' || paymentStatus === 'cancelled' || linkStatus === 'CANCELLED') {
+    return {
+      result: 'cancelled',
+      message: 'Payment link PayOS đã bị hủy. Đơn hàng này không thể tiếp tục thanh toán.',
+    }
+  }
+  if (
+    ['failed', 'payment_creation_failed'].includes(paymentStatus)
+    || booking?.status === 'payment_failed'
+    || linkStatus === 'FAILED'
+  ) {
+    return {
+      result: 'failed',
+      message: 'Không thể xác minh payment link. Hãy kiểm tra lại thủ công trước khi tiếp tục.',
+    }
+  }
+  return null
+}
+
+const isAwaitingPayosWebhook = (booking) => (
+  booking?.status === 'pending'
+  && booking.paymentMode === 'PAYOS'
+  && booking.payosPayment?.status === 'PAID'
+  && !booking.payosPayment.transactionReference
+  && booking.payosPayment.actualAmount == null
+)
 
 function MovieCards({ movies, onDetail, onBook }) {
   return movies.map((movie) => (
@@ -147,8 +232,51 @@ function AdminPage({ user, onNavigate }) {
   const [showtimeText, setShowtimeText] = useState('')
   const [search, setSearch] = useState('')
   const [newMovie, setNewMovie] = useState({ title: '', status: 'now_showing', genres: '', posterUrl: '' })
+  const [reconciliationPage, setReconciliationPage] = useState({ receipts: [], nextCursor: null })
+  const [reconciliationCursors, setReconciliationCursors] = useState([null])
+  const [reconciliationLoading, setReconciliationLoading] = useState(false)
+  const [reconciliationError, setReconciliationError] = useState('')
+  const [reconciliationNotice, setReconciliationNotice] = useState(null)
+  const [reconciliationActionId, setReconciliationActionId] = useState('')
+  const reconciliationRequestRef = useRef(false)
+  const reconciliationActionRef = useRef(new Set())
+
+  const loadReconciliationPage = async (cursor = null) => {
+    if (reconciliationRequestRef.current) return false
+    reconciliationRequestRef.current = true
+    setReconciliationLoading(true)
+    setReconciliationError('')
+    try {
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+      const result = await authenticatedRequest(
+        `/api/admin/payos/reconciliation${query}`,
+        user,
+      )
+      if (!Array.isArray(result.receipts)) {
+        throw new Error('Dữ liệu đối soát PayOS không hợp lệ.')
+      }
+      setReconciliationPage({
+        receipts: result.receipts,
+        nextCursor: typeof result.nextCursor === 'string' ? result.nextCursor : null,
+      })
+      return true
+    } catch (requestError) {
+      setReconciliationError(requestError.message || 'Không thể tải danh sách đối soát PayOS.')
+      return false
+    } finally {
+      reconciliationRequestRef.current = false
+      setReconciliationLoading(false)
+    }
+  }
 
   const loadTab = async (nextTab = tab) => {
+    if (nextTab === 'payos-reconciliation') {
+      setLoading(false)
+      setError('')
+      const currentCursor = reconciliationCursors[reconciliationCursors.length - 1]
+      await loadReconciliationPage(currentCursor)
+      return
+    }
     setLoading(true)
     setError('')
     try {
@@ -249,6 +377,78 @@ function AdminPage({ user, onNavigate }) {
     }
   }
 
+  const goToReconciliationPage = async (cursor, direction) => {
+    if (reconciliationLoading || !await loadReconciliationPage(cursor)) return
+    setReconciliationCursors((current) => (
+      direction === 'next' ? [...current, cursor] : current.slice(0, -1)
+    ))
+    setReconciliationNotice(null)
+  }
+
+  const reconcilePayosReceipt = async (receipt) => {
+    const actionId = `${receipt.groupId}:${receipt.eventId}`
+    if (reconciliationActionRef.current.has(actionId)) return
+    if (!window.confirm(
+      `Thực hiện đối soát đơn hàng ${formatValue(receipt.auditPayload?.orderCode)}? `
+      + 'Backend sẽ chỉ xác nhận booking nếu chữ ký, giao dịch và điều kiện ghế hợp lệ.',
+    )) return
+
+    reconciliationActionRef.current.add(actionId)
+    setReconciliationActionId(actionId)
+    setReconciliationNotice(null)
+    try {
+      const result = await authenticatedRequest(
+        `/api/admin/payos/reconciliation/${encodeURIComponent(receipt.groupId)}/${encodeURIComponent(receipt.eventId)}`,
+        user,
+        { method: 'POST' },
+      )
+      if (result.success === true && result.result === 'paid') {
+        setReconciliationNotice({
+          type: 'success',
+          text: 'Đã xác nhận thanh toán hợp lệ. Booking được cập nhật bởi backend.',
+        })
+      } else if (result.alreadyProcessed === true || result.result === 'duplicate') {
+        setReconciliationNotice({
+          type: 'info',
+          text: 'Receipt đã được xử lý trước đó. Lần này không xác nhận thanh toán mới.',
+        })
+      } else if (result.result === 'awaiting_reconciliation') {
+        setReconciliationNotice({
+          type: 'warning',
+          text: `Chưa thể xác nhận thanh toán. ${getPayosReconciliationReason(result.reason)}`,
+        })
+      } else {
+        setReconciliationNotice({
+          type: 'warning',
+          text: 'Backend chưa xác nhận thanh toán; cần kiểm tra thêm bằng chứng.',
+        })
+      }
+    } catch (requestError) {
+      const responseBody = requestError.responseBody || {}
+      if (responseBody.result === 'awaiting_reconciliation') {
+        setReconciliationNotice({
+          type: 'warning',
+          text: `Đang chờ đối soát, chưa xác nhận thanh toán. ${getPayosReconciliationReason(responseBody.reason)}`,
+        })
+      } else if (responseBody.alreadyProcessed === true || responseBody.result === 'duplicate') {
+        setReconciliationNotice({
+          type: 'info',
+          text: 'Receipt đã được xử lý trước đó. Lần này không xác nhận thanh toán mới.',
+        })
+      } else {
+        setReconciliationNotice({
+          type: 'error',
+          text: requestError.message || 'Không thể thực hiện đối soát PayOS.',
+        })
+      }
+    } finally {
+      reconciliationActionRef.current.delete(actionId)
+      setReconciliationActionId('')
+      const currentCursor = reconciliationCursors[reconciliationCursors.length - 1]
+      await loadReconciliationPage(currentCursor)
+    }
+  }
+
   const filteredMovies = movies.filter((movie) => movie.title.toLowerCase().includes(search.trim().toLowerCase()))
 
   return (
@@ -265,6 +465,7 @@ function AdminPage({ user, onNavigate }) {
             ['showtimes', 'Suất chiếu'],
             ['bookings', 'Đặt vé'],
             ['users', 'Người dùng'],
+            ['payos-reconciliation', 'Đối soát PayOS'],
           ].map(([value, label]) => (
             <button className={tab === value ? 'active' : ''} type="button" key={value} onClick={() => changeTab(value)}>{label}</button>
           ))}
@@ -347,6 +548,116 @@ function AdminPage({ user, onNavigate }) {
                   {users.map((account) => <tr key={account.uid}><td>{account.email || '—'}</td><td>{account.displayName || '—'}</td><td>{account.uid}</td><td>{account.admin ? 'Admin' : 'Người dùng'}</td></tr>)}
                 </tbody></table></div></div>
               )}
+              {tab === 'payos-reconciliation' && (
+                <section className="payos-reconciliation" aria-labelledby="payos-reconciliation-title">
+                  <div className="admin-toolbar payos-reconciliation-heading">
+                    <div>
+                      <h2 id="payos-reconciliation-title">Đối soát PayOS</h2>
+                      <p className="account-intro">Chỉ receipt đang chờ hoặc chưa đủ bằng chứng được hiển thị.</p>
+                    </div>
+                    <button className="secondary" type="button" disabled={reconciliationLoading || Boolean(reconciliationActionId)} onClick={() => loadReconciliationPage(reconciliationCursors[reconciliationCursors.length - 1])}>
+                      {reconciliationLoading ? 'Đang tải…' : 'Tải lại'}
+                    </button>
+                  </div>
+                  {reconciliationError && (
+                    <div className="error-state admin-error" role="alert">
+                      <span>{reconciliationError}</span>
+                      <button type="button" disabled={reconciliationLoading} onClick={() => loadReconciliationPage(reconciliationCursors[reconciliationCursors.length - 1])}>Thử lại</button>
+                    </div>
+                  )}
+                  {reconciliationNotice && (
+                    <div className={`payos-reconciliation-notice ${reconciliationNotice.type}`} role={reconciliationNotice.type === 'error' ? 'alert' : 'status'}>
+                      {reconciliationNotice.text}
+                    </div>
+                  )}
+                  {reconciliationLoading ? (
+                    <div className="page-state" role="status">Đang tải giao dịch chờ đối soát…</div>
+                  ) : reconciliationError ? null : reconciliationPage.receipts.length === 0 ? (
+                    <div className="page-state">Không có giao dịch đang chờ đối soát ở trang này.</div>
+                  ) : (
+                    <div className="payos-reconciliation-list">
+                      {reconciliationPage.receipts.map((receipt) => {
+                        const actionId = `${receipt.groupId}:${receipt.eventId}`
+                        const audit = receipt.auditPayload || {}
+                        const details = receipt.details || {}
+                        const reason = receipt.lastReconciliation?.reason || receipt.latestReason
+                        return (
+                          <article className="payos-reconciliation-card" key={actionId}>
+                            <div className="payos-reconciliation-card-heading">
+                              <span className={`payos-reconciliation-status ${receipt.signedPayloadAvailable ? 'pending' : 'unavailable'}`}>
+                                {getPayosReconciliationStatus(receipt)}
+                              </span>
+                              <time dateTime={receipt.receivedAt || undefined}>
+                                Nhận webhook: {formatPayosReceiptTime(receipt.receivedAt)}
+                              </time>
+                            </div>
+                            <dl className="payos-reconciliation-fields">
+                              <div><dt>Mã đơn hàng</dt><dd>{formatValue(audit.orderCode ?? receipt.orderCode)}</dd></div>
+                              <div><dt>Số tiền giao dịch</dt><dd>{formatPayosAmount(audit.amount)}</dd></div>
+                              <div><dt>Mã giao dịch PayOS</dt><dd>{formatValue(audit.reference ?? receipt.reference)}</dd></div>
+                              <div><dt>paymentLinkId</dt><dd>{formatValue(audit.paymentLinkId ?? receipt.paymentLinkId)}</dd></div>
+                            </dl>
+                            <details className="payos-reconciliation-details">
+                              <summary>Xem chi tiết</summary>
+                              <dl className="payos-reconciliation-detail-fields">
+                                <div><dt>Trạng thái webhook</dt><dd>{formatValue(receipt.latestResult)}</dd></div>
+                                <div><dt>Lý do gần nhất</dt><dd>{getPayosReconciliationReason(reason)}</dd></div>
+                                <div><dt>Thời điểm giao dịch</dt><dd>{formatPayosReceiptTime(audit.transactionDateTime)}</dd></div>
+                                <div><dt>Tiền tệ / mã phản hồi</dt><dd>{formatValue(audit.currency)} / {formatValue(audit.code)}</dd></div>
+                                {audit.description && <div><dt>Nội dung giao dịch</dt><dd>{audit.description}</dd></div>}
+                                {Array.isArray(details.expectedAmounts) && (
+                                  <div><dt>Số tiền kỳ vọng</dt><dd>{details.expectedAmounts.map(formatPayosAmount).join(', ')}</dd></div>
+                                )}
+                                {Array.isArray(details.recordedAmounts) && (
+                                  <div><dt>Số tiền đã ghi nhận</dt><dd>{details.recordedAmounts.map((amount) => amount === null ? 'Chưa ghi nhận' : formatPayosAmount(amount)).join(', ')}</dd></div>
+                                )}
+                                {receipt.lastReconciliation?.attemptedAt && (
+                                  <div><dt>Lần đối soát gần nhất</dt><dd>{formatPayosReceiptTime(receipt.lastReconciliation.attemptedAt)}</dd></div>
+                                )}
+                              </dl>
+                            </details>
+                            <div className="payos-reconciliation-actions">
+                              {!receipt.signedPayloadAvailable && (
+                                <span className="account-intro">Không thể xác minh receipt này vì payload có chữ ký không còn sẵn có.</span>
+                              )}
+                              <button
+                                className="primary"
+                                type="button"
+                                disabled={!receipt.signedPayloadAvailable || Boolean(reconciliationActionId) || reconciliationLoading}
+                                onClick={() => reconcilePayosReceipt(receipt)}
+                              >
+                                {reconciliationActionId === actionId ? 'Đang đối soát…' : 'Thực hiện đối soát'}
+                              </button>
+                            </div>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  )}
+                  <nav className="payos-reconciliation-pagination" aria-label="Phân trang giao dịch đối soát">
+                    <button
+                      className="secondary"
+                      type="button"
+                      disabled={reconciliationLoading || Boolean(reconciliationActionId) || reconciliationCursors.length <= 1}
+                      onClick={() => goToReconciliationPage(
+                        reconciliationCursors[reconciliationCursors.length - 2],
+                        'previous',
+                      )}
+                    >
+                      Trang trước
+                    </button>
+                    <span>Trang {reconciliationCursors.length}</span>
+                    <button
+                      className="secondary"
+                      type="button"
+                      disabled={reconciliationLoading || Boolean(reconciliationActionId) || !reconciliationPage.nextCursor}
+                      onClick={() => goToReconciliationPage(reconciliationPage.nextCursor, 'next')}
+                    >
+                      Trang sau
+                    </button>
+                  </nav>
+                </section>
+              )}
             </>
           )}
         </div>
@@ -384,14 +695,29 @@ function App() {
   const [bookingError, setBookingError] = useState('')
   const [bookingSending, setBookingSending] = useState(false)
   const [savedBooking, setSavedBooking] = useState(null)
+  const [payosLinkVerified, setPayosLinkVerified] = useState(false)
+  const [bookingStatusPollingPaused, setBookingStatusPollingPaused] = useState(false)
+  const [payosRecoveryPollingPaused, setPayosRecoveryPollingPaused] = useState(false)
   const [occupiedSeats, setOccupiedSeats] = useState(new Set())
   const [paymentSending, setPaymentSending] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState(DEMO_PAYMENT_METHODS[0].id)
   const [paymentResult, setPaymentResult] = useState('')
   const [payosQrImage, setPayosQrImage] = useState('')
   const [payosQrError, setPayosQrError] = useState('')
+  const [copiedPayosField, setCopiedPayosField] = useState('')
   const bookingRequestRef = useRef(false)
   const paymentRequestRef = useRef(false)
+  const bookingStatusPollRef = useRef(null)
+  const bookingStatusPollFailuresRef = useRef(0)
+  const payosRecoveryPollFailuresRef = useRef(0)
+  const payosVerifiedPaymentRef = useRef(null)
+  const retryPaymentStatusPolling = () => {
+    bookingStatusPollFailuresRef.current = 0
+    payosRecoveryPollFailuresRef.current = 0
+    setBookingStatusPollingPaused(false)
+    setPayosRecoveryPollingPaused(false)
+    setBookingError('')
+  }
   const [adminAllowed, setAdminAllowed] = useState(null)
   const [bookings, setBookings] = useState([])
   const [bookingsLoading, setBookingsLoading] = useState(false)
@@ -507,6 +833,10 @@ function App() {
   const isBookingPage = (Boolean(bookingMatch) && step < 3) || step === 2
   const isPaymentPage = step === 3
   const isConfirmationPage = step === 4
+  const awaitingPayosWebhook = isAwaitingPayosWebhook(savedBooking)
+  const savedBookingId = savedBooking?.id
+  const shouldPollBookingStatus = shouldPollPayosBooking(savedBooking, awaitingPayosWebhook)
+  const shouldPollRecoveryStatus = shouldPollPayosRecovery(savedBooking)
 
   useEffect(() => {
     if (!activeMovieId || !selectedDate || !availableShowtimesKey.split('|').includes(selectedTime)) return undefined
@@ -623,6 +953,8 @@ function App() {
 
     let active = true
     setBookingError('')
+    payosVerifiedPaymentRef.current = null
+    setPayosLinkVerified(false)
     authenticatedRequest(`/api/bookings/${encodeURIComponent(bookingId)}`, user)
       .then((booking) => {
         if (!active) return
@@ -630,15 +962,18 @@ function App() {
         setSelectedDate(booking.date)
         setSelectedTime(booking.time)
         setSelectedSeats(booking.seats || [])
-        const paymentFailed = ['payment_creation_failed', 'failed', 'amount_mismatch', 'cancelled'].includes(booking.paymentStatus)
+        const terminalState = getPayosTerminalState(booking)
+        const paymentFailed = ['payment_creation_failed', 'failed', 'amount_mismatch'].includes(booking.paymentStatus)
         setPaymentResult(booking.paymentStatus === 'refund_required'
           ? 'late'
           : ['expired', 'cancelled'].includes(booking.status)
             ? 'expired'
             : booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid'
               ? 'success'
-              : paymentFailed ? 'failed' : 'pending')
-        if (paymentFailed) {
+              : terminalState?.result || (paymentFailed ? 'failed' : 'pending'))
+        if (terminalState) {
+          setBookingError(terminalState.message)
+        } else if (paymentFailed) {
           setBookingError(booking.paymentStatus === 'amount_mismatch'
             ? 'Số tiền giao dịch không khớp đơn hàng. Vé chưa được xác nhận; vui lòng liên hệ rạp.'
             : 'Giao dịch PayOS cần được kiểm tra hoặc khôi phục.')
@@ -670,32 +1005,92 @@ function App() {
     if (
       step !== 3
       || !user
-      || !savedBooking?.id
-      || savedBooking.paymentMode !== 'PAYOS'
-      || !['pending', 'creating', 'payment_creation_failed', 'failed'].includes(savedBooking.paymentStatus)
+      || !savedBookingId
+      || bookingStatusPollingPaused
+      || !shouldPollBookingStatus
     ) return undefined
 
     let active = true
+    let activePollToken = null
+    let pollAbortController = null
     const refreshPaymentStatus = async () => {
+      if (bookingStatusPollRef.current) return
+      const pollToken = {}
+      bookingStatusPollRef.current = pollToken
+      activePollToken = pollToken
+      pollAbortController = new AbortController()
       try {
-        const booking = await authenticatedRequest(`/api/bookings/${encodeURIComponent(savedBooking.id)}`, user)
+        const booking = await authenticatedRequest(
+          `/api/bookings/${encodeURIComponent(savedBookingId)}`,
+          user,
+          { signal: pollAbortController.signal },
+        )
         if (!active) return
-        setSavedBooking(booking)
+        bookingStatusPollFailuresRef.current = nextPaymentPollFailureCount(
+          bookingStatusPollFailuresRef.current,
+          true,
+        )
+        const verifiedPayment = payosVerifiedPaymentRef.current
+        const currentPayment = booking.payosPayment
+        const bookingWithVerifiedQr = payosLinkVerified
+          && verifiedPayment?.qrCode
+          && booking.status === 'pending'
+          && booking.paymentStatus === 'pending'
+          && currentPayment?.status === 'PENDING'
+          && currentPayment.orderCode === verifiedPayment.orderCode
+          && currentPayment.paymentLinkId === verifiedPayment.paymentLinkId
+          ? {
+            ...booking,
+            payosPayment: {
+              ...currentPayment,
+              qrCode: verifiedPayment.qrCode,
+              qrCodeType: verifiedPayment.qrCodeType,
+            },
+          }
+          : booking
+        setSavedBooking(bookingWithVerifiedQr)
         if (booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid') {
           setPaymentResult('success')
           setStep(4)
+        } else if (getPayosTerminalState(booking)) {
+          const terminalState = getPayosTerminalState(booking)
+          payosVerifiedPaymentRef.current = null
+          setPayosLinkVerified(false)
+          setPaymentResult(terminalState.result)
+          setBookingError(terminalState.message)
         } else if (booking.paymentStatus === 'refund_required') {
           setPaymentResult('late')
+        } else if (isAwaitingPayosWebhook(booking)) {
+          setPaymentResult('pending')
+          setBookingError('PayOS đã ghi nhận giao dịch; đang chờ webhook xác minh.')
         } else if (['expired', 'cancelled'].includes(booking.status)) {
           setPaymentResult('expired')
-        } else if (['payment_creation_failed', 'failed', 'amount_mismatch', 'cancelled', 'expired'].includes(booking.paymentStatus)) {
+        } else if (['payment_creation_failed', 'failed', 'amount_mismatch'].includes(booking.paymentStatus)) {
           setPaymentResult('failed')
           setBookingError(booking.paymentStatus === 'amount_mismatch'
             ? 'Số tiền giao dịch không khớp đơn hàng. Vé chưa được xác nhận; vui lòng liên hệ rạp.'
             : 'Giao dịch PayOS cần được kiểm tra hoặc khôi phục.')
         }
       } catch (error) {
-        if (active) setBookingError(error.message || 'Không thể kiểm tra trạng thái thanh toán.')
+        if (active && error.name !== 'AbortError') {
+          bookingStatusPollFailuresRef.current = nextPaymentPollFailureCount(
+            bookingStatusPollFailuresRef.current,
+          )
+          if (bookingStatusPollFailuresRef.current >= MAX_CONSECUTIVE_PAYMENT_POLL_FAILURES) {
+            setBookingStatusPollingPaused(true)
+            setBookingError(
+              'Không thể kiểm tra trạng thái sau nhiều lần thử. Đơn hàng chưa được xác nhận; hãy nhấn “Kiểm tra lại trạng thái”.',
+            )
+          } else {
+            setBookingError(error.message || 'Không thể kiểm tra trạng thái thanh toán. Hệ thống sẽ thử lại.')
+          }
+        }
+      } finally {
+        if (bookingStatusPollRef.current === pollToken) bookingStatusPollRef.current = null
+        if (activePollToken === pollToken) {
+          activePollToken = null
+          pollAbortController = null
+        }
       }
     }
 
@@ -704,14 +1099,128 @@ function App() {
     return () => {
       active = false
       window.clearInterval(interval)
+      pollAbortController?.abort()
     }
-  }, [savedBooking?.id, savedBooking?.paymentMode, savedBooking?.paymentStatus, step, user])
+  }, [
+    bookingStatusPollingPaused,
+    payosLinkVerified,
+    savedBookingId,
+    shouldPollBookingStatus,
+    step,
+    user,
+  ])
+
+  useEffect(() => {
+    if (
+      step !== 3
+      || !user
+      || !savedBookingId
+      || payosRecoveryPollingPaused
+      || !shouldPollRecoveryStatus
+    ) return undefined
+
+    let active = true
+    const refreshPayosStatus = async () => {
+      if (paymentRequestRef.current) return
+      paymentRequestRef.current = true
+      payosVerifiedPaymentRef.current = null
+      setPayosLinkVerified(false)
+      try {
+        const booking = await authenticatedRequest(
+          `/api/bookings/${encodeURIComponent(savedBookingId)}/payment/payos`,
+          user,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ recoverOnly: true }),
+          },
+        )
+        if (!active) return
+        payosRecoveryPollFailuresRef.current = nextPaymentPollFailureCount(
+          payosRecoveryPollFailuresRef.current,
+          true,
+        )
+
+        const terminalState = getPayosTerminalState(booking)
+        const isVerifiedPendingPayment = booking.status === 'pending'
+          && booking.paymentStatus === 'pending'
+          && booking.payosPayment?.status === 'PENDING'
+          && Boolean(booking.payosPayment.qrCode)
+        const safeBooking = isVerifiedPendingPayment
+          ? booking
+          : {
+            ...booking,
+            payosPayment: booking.payosPayment
+              ? { ...booking.payosPayment, qrCode: null, checkoutUrl: null }
+              : booking.payosPayment,
+          }
+        setSavedBooking(safeBooking)
+
+        if (booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid') {
+          setPaymentResult('success')
+          setStep(4)
+        } else if (terminalState) {
+          setPaymentResult(terminalState.result)
+          setBookingError(terminalState.message)
+        } else if (isVerifiedPendingPayment) {
+          payosVerifiedPaymentRef.current = booking.payosPayment
+          setPayosLinkVerified(true)
+          setPaymentResult('pending')
+          setBookingError('')
+        } else {
+          setPaymentResult('pending')
+          setBookingError(booking.payosPayment?.status === 'PAID'
+            ? 'PayOS đã ghi nhận giao dịch; đang chờ webhook xác nhận.'
+            : 'Chưa thể xác minh QR hiện tại. Hệ thống sẽ tiếp tục kiểm tra.')
+        }
+      } catch (error) {
+        if (!active) return
+        setSavedBooking((current) => current?.id === savedBookingId && current.payosPayment
+          ? { ...current, payosPayment: { ...current.payosPayment, qrCode: null, checkoutUrl: null } }
+          : current)
+        if (error.code === 'BOOKING_EXPIRED' || error.status === 410) {
+          setPayosRecoveryPollingPaused(true)
+          setPaymentResult('expired')
+          setBookingError(error.message || 'Đơn hàng đã hết hạn hoặc đã bị hủy.')
+        } else {
+          payosRecoveryPollFailuresRef.current = nextPaymentPollFailureCount(
+            payosRecoveryPollFailuresRef.current,
+          )
+          if (payosRecoveryPollFailuresRef.current >= MAX_CONSECUTIVE_PAYMENT_POLL_FAILURES) {
+            setPayosRecoveryPollingPaused(true)
+            setBookingError(
+              'Không thể kiểm tra PayOS sau nhiều lần thử. Trạng thái đơn hàng vẫn được theo dõi; hãy nhấn “Kiểm tra lại trạng thái”.',
+            )
+          } else {
+            setBookingError(error.message || 'Không thể xác minh trạng thái PayOS. Hệ thống sẽ thử lại.')
+          }
+        }
+      } finally {
+        paymentRequestRef.current = false
+      }
+    }
+
+    const interval = window.setInterval(refreshPayosStatus, 30000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [
+    payosRecoveryPollingPaused,
+    savedBookingId,
+    shouldPollRecoveryStatus,
+    step,
+    user,
+  ])
 
   const openBooking = (movie) => {
+    retryPaymentStatusPolling()
     setSelectedMovie(movie)
     setSelectedSeats([])
     setBookingError('')
     setSavedBooking(null)
+    payosVerifiedPaymentRef.current = null
+    setPayosLinkVerified(false)
     setPaymentResult('')
     setPaymentMethod(DEMO_PAYMENT_METHODS[0].id)
     navigate(`/booking/${movie.id}`)
@@ -748,8 +1257,10 @@ function App() {
   const rows = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
   const seatsPerRow = 10
   const occupied = occupiedSeats
-  const seatPrice = 95000
+  const seatPrice = CURRENT_SEAT_PRICE
   const total = selectedSeats.length * seatPrice
+  const savedSeatPrice = getBookingPriceDetails(savedBooking)?.seatPrice ?? null
+  const paymentPollingPaused = bookingStatusPollingPaused || payosRecoveryPollingPaused
 
   const toggleSeat = (seat) => {
     if (occupied.has(seat)) return
@@ -765,6 +1276,7 @@ function App() {
       return
     }
 
+    retryPaymentStatusPolling()
     bookingRequestRef.current = true
     setBookingError('')
     setBookingSending(true)
@@ -793,9 +1305,22 @@ function App() {
     }
   }
 
+  const copyPayosDetail = async (field, value) => {
+    if (!navigator.clipboard) return
+    try {
+      await navigator.clipboard.writeText(String(value))
+      setCopiedPayosField(field)
+    } catch {
+      setCopiedPayosField('')
+    }
+  }
+
   const createPayOSPayment = async () => {
     if (paymentRequestRef.current || !savedBooking?.id || savedBooking.paymentMode !== 'PAYOS') return
+    retryPaymentStatusPolling()
     paymentRequestRef.current = true
+    payosVerifiedPaymentRef.current = null
+    setPayosLinkVerified(false)
     setBookingError('')
     setPaymentResult('processing')
     setPaymentSending(true)
@@ -804,9 +1329,19 @@ function App() {
         method: 'POST',
       })
       setSavedBooking(booking)
+      const verifiedPendingPayment = booking.payosPayment?.status === 'PENDING'
+        && Boolean(booking.payosPayment.qrCode)
+        ? booking.payosPayment
+        : null
+      payosVerifiedPaymentRef.current = verifiedPendingPayment
+      setPayosLinkVerified(Boolean(verifiedPendingPayment))
       if (booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid') {
         setPaymentResult('success')
         setStep(4)
+      } else if (getPayosTerminalState(booking)) {
+        const terminalState = getPayosTerminalState(booking)
+        setPaymentResult(terminalState.result)
+        setBookingError(terminalState.message)
       } else if (['payment_creation_failed', 'failed', 'amount_mismatch'].includes(booking.paymentStatus)) {
         setPaymentResult('failed')
         setBookingError(booking.paymentStatus === 'amount_mismatch'
@@ -825,9 +1360,12 @@ function App() {
       try {
         const booking = await authenticatedRequest(`/api/bookings/${encodeURIComponent(savedBooking.id)}`, user)
         setSavedBooking(booking)
-        if (booking.payosPayment?.qrCode && booking.paymentStatus === 'pending') {
-          setPaymentResult('pending')
-          setBookingError('')
+        const terminalState = getPayosTerminalState(booking)
+        if (terminalState) {
+          payosVerifiedPaymentRef.current = null
+          setPayosLinkVerified(false)
+          setPaymentResult(terminalState.result)
+          setBookingError(terminalState.message)
         }
       } catch (statusError) {
         setBookingError(`${error.message || 'Không thể tạo mã thanh toán PayOS.'} ${statusError.message || ''}`.trim())
@@ -886,6 +1424,8 @@ function App() {
     }
 
     setSavedBooking(null)
+    payosVerifiedPaymentRef.current = null
+    setPayosLinkVerified(false)
     setSelectedSeats([])
     setBookingError('')
     setPaymentResult('')
@@ -1405,7 +1945,7 @@ function App() {
                 {savedBooking.seats.map((seat) => (
                   <div className="payment-seat-row" key={seat}>
                     <span>Ghế {seat}</span>
-                    <strong>{Number(savedBooking.seatPrice || 95000).toLocaleString('vi-VN')}đ</strong>
+                    <strong>{savedSeatPrice === null ? 'Chưa xác định' : `${savedSeatPrice.toLocaleString('vi-VN')}đ`}</strong>
                   </div>
                 ))}
               </div>
@@ -1413,31 +1953,66 @@ function App() {
                 <span>Tổng thanh toán</span>
                 <strong>{Number(savedBooking.total || 0).toLocaleString('vi-VN')}đ</strong>
               </div>
-              <p className="payment-expiry-note">Đơn hàng giữ ghế trong 15 phút. Nếu hết thời hạn, vui lòng chọn ghế lại.</p>
+              <p className="payment-expiry-note">Ghế của bạn được giữ trong 15 phút. Vui lòng hoàn tất đặt vé trong thời gian này nhé!</p>
             </section>
 
             <section className="payment-methods">
               {savedBooking.paymentMode === 'PAYOS' ? (
                 <>
-                  <span className="eyebrow red">THANH TOÁN PAYOS</span>
-                  <h2>Quét mã QR chuyển khoản</h2>
-                  <p className="payment-demo-note">Chỉ vé có webhook PayOS hợp lệ mới được xác nhận. Không đóng trang trong khi hệ thống chờ kết quả.</p>
-                  {savedBooking.payosPayment?.qrCode
-                    && !['expired', 'unavailable', 'late'].includes(paymentResult)
+                  <h2 className="payos-payment-title">THANH TOÁN VÉ XEM PHIM</h2>
+                  <p className="payos-payment-intro">Vui lòng quét mã QR bằng ứng dụng ngân hàng để hoàn tất thanh toán. Đơn hàng sẽ được xác nhận tự động sau khi thanh toán thành công.</p>
+                  {payosLinkVerified
+                    && savedBooking.payosPayment?.qrCode
+                    && !['expired', 'cancelled', 'unavailable', 'late'].includes(paymentResult)
                     && !['CANCELLED', 'EXPIRED', 'FAILED', 'PAID'].includes(savedBooking.payosPayment.status) ? (
                     <div className="payos-qr-panel">
-                      {payosQrImage
-                        ? <img className="payos-qr-image" src={payosQrImage} alt={savedBooking.payosPayment.qrCodeType === 'checkout_url' ? 'Mã QR mở trang thanh toán PayOS' : 'Mã QR chuyển khoản PayOS'} />
-                        : payosQrError
-                          ? <p className="payment-status failed" role="alert">{payosQrError}</p>
-                          : <p className="payment-status processing" role="status">Đang tạo mã QR…</p>}
+                      <div className="payos-qr-stage">
+                        <span className="payos-qr-label">QUÉT QR ĐỂ THANH TOÁN</span>
+                        {payosQrImage
+                          ? <img className="payos-qr-image" src={payosQrImage} alt={savedBooking.payosPayment.qrCodeType === 'checkout_url' ? 'Mã QR mở trang thanh toán PayOS' : 'Mã QR chuyển khoản PayOS'} />
+                          : payosQrError
+                            ? <p className="payment-status failed" role="alert">{payosQrError}</p>
+                            : <p className="payment-status processing" role="status">Đang tạo mã QR…</p>}
+                      </div>
+                      <div className="payos-amount">
+                        <span>Số tiền thanh toán</span>
+                        <strong>{Number(savedBooking.payosPayment.amount).toLocaleString('vi-VN')}đ</strong>
+                      </div>
                       <dl className="payos-payment-details">
                         {savedBooking.payosPayment.accountName && <div><dt>Chủ tài khoản</dt><dd>{savedBooking.payosPayment.accountName}</dd></div>}
                         {savedBooking.payosPayment.bin && <div><dt>Mã ngân hàng</dt><dd>{savedBooking.payosPayment.bin}</dd></div>}
-                        {savedBooking.payosPayment.accountNumber && <div><dt>Số tài khoản</dt><dd>{savedBooking.payosPayment.accountNumber}</dd></div>}
-                        <div><dt>Số tiền</dt><dd>{Number(savedBooking.payosPayment.amount).toLocaleString('vi-VN')}đ</dd></div>
-                        <div><dt>Nội dung chuyển khoản</dt><dd>{savedBooking.payosPayment.description}</dd></div>
-                        <div><dt>Mã đơn PayOS</dt><dd>{savedBooking.payosPayment.orderCode}</dd></div>
+                        {savedBooking.payosPayment.accountNumber && (
+                          <div>
+                            <dt>Số tài khoản</dt>
+                            <dd>
+                              <span>{savedBooking.payosPayment.accountNumber}</span>
+                              <button className="payos-copy-button" type="button" onClick={() => copyPayosDetail('accountNumber', savedBooking.payosPayment.accountNumber)} aria-label="Sao chép số tài khoản">
+                                <Icon name={copiedPayosField === 'accountNumber' ? 'check' : 'copy'} size={15} />
+                                {copiedPayosField === 'accountNumber' ? 'Đã sao chép' : 'Sao chép'}
+                              </button>
+                            </dd>
+                          </div>
+                        )}
+                        <div>
+                          <dt>Nội dung chuyển khoản</dt>
+                          <dd>
+                            <span>{savedBooking.payosPayment.description}</span>
+                            <button className="payos-copy-button" type="button" onClick={() => copyPayosDetail('description', savedBooking.payosPayment.description)} aria-label="Sao chép nội dung chuyển khoản">
+                              <Icon name={copiedPayosField === 'description' ? 'check' : 'copy'} size={15} />
+                              {copiedPayosField === 'description' ? 'Đã sao chép' : 'Sao chép'}
+                            </button>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Mã đơn PayOS</dt>
+                          <dd>
+                            <span>{savedBooking.payosPayment.orderCode}</span>
+                            <button className="payos-copy-button" type="button" onClick={() => copyPayosDetail('orderCode', savedBooking.payosPayment.orderCode)} aria-label="Sao chép mã đơn PayOS">
+                              <Icon name={copiedPayosField === 'orderCode' ? 'check' : 'copy'} size={15} />
+                              {copiedPayosField === 'orderCode' ? 'Đã sao chép' : 'Sao chép'}
+                            </button>
+                          </dd>
+                        </div>
                       </dl>
                       {savedBooking.payosPayment.checkoutUrl && (
                         <a className="payos-checkout-link" href={savedBooking.payosPayment.checkoutUrl} target="_blank" rel="noreferrer">
@@ -1446,16 +2021,39 @@ function App() {
                       )}
                     </div>
                   ) : (
-                    <button className="primary payment-submit" type="button" disabled={paymentSending || ['expired', 'unavailable'].includes(paymentResult) || ['CANCELLED', 'EXPIRED', 'PAID'].includes(savedBooking.payosPayment?.status)} onClick={createPayOSPayment}>
+                    <button className="primary payment-submit" type="button" disabled={paymentSending || ['expired', 'cancelled', 'unavailable'].includes(paymentResult) || ['CANCELLED', 'EXPIRED', 'PAID'].includes(savedBooking.payosPayment?.status)} onClick={createPayOSPayment}>
                       {paymentSending ? 'Đang kiểm tra PayOS…' : savedBooking.payosPayment ? 'Kiểm tra / khôi phục QR' : 'Tạo mã QR thanh toán'}
                     </button>
                   )}
-                  {paymentResult === 'processing' && <p className="payment-status processing" role="status">Đang khởi tạo giao dịch…</p>}
-                  {paymentResult === 'pending' && <p className="payment-status processing" role="status">Đang chờ PayOS xác nhận. Trạng thái sẽ tự cập nhật.</p>}
+                  {paymentResult === 'processing' && (
+                    <p className="payos-state pending" role="status"><Icon name="clock" size={17} />Đang khởi tạo giao dịch…</p>
+                  )}
+                  {paymentResult === 'pending' && (
+                    <p className="payos-state pending" role="status">
+                      <Icon name="clock" size={17} />
+                      {isAwaitingPayosWebhook(savedBooking)
+                        ? 'PayOS đã ghi nhận giao dịch; đang chờ webhook xác minh.'
+                        : 'Chúng tôi đang xác nhận thanh toán của bạn. Vui lòng chờ nhé!'}
+                    </p>
+                  )}
+                  {paymentResult === 'success' && (
+                    <p className="payos-state success" role="status"><Icon name="check" size={17} />Thanh toán thành công</p>
+                  )}
                   {paymentResult === 'failed' && bookingError && <p className="payment-status failed" role="alert">{bookingError}</p>}
                   {paymentResult === 'late' && <p className="payment-status failed" role="alert">PayOS đã nhận khoản tiền sau khi đơn hàng không còn hợp lệ. Vé chưa được xác nhận; vui lòng liên hệ rạp để được hỗ trợ hoàn tiền.</p>}
                   {paymentResult === 'expired' && (
                     <div className="payment-status failed" role="alert"><strong>Đơn hàng đã hết hạn</strong><p>{bookingError || 'Thời gian giữ ghế 15 phút đã kết thúc.'}</p><button className="secondary" type="button" onClick={returnToSeats}>Chọn lại ghế</button></div>
+                  )}
+                  {paymentResult === 'cancelled' && (
+                    <div className="payment-status failed" role="alert"><strong>Payment link đã bị hủy</strong><p>{bookingError}</p><button className="secondary" type="button" onClick={returnToSeats}>Quay lại chọn ghế</button></div>
+                  )}
+                  {paymentPollingPaused
+                    && savedBooking.status === 'pending'
+                    && !getPayosTerminalState(savedBooking) && (
+                    <div className="payment-status failed" role="status">
+                      <p>Đã tạm dừng một hoặc nhiều tác vụ kiểm tra tự động sau nhiều lỗi. Booking chưa được xác nhận.</p>
+                      <button className="secondary" type="button" onClick={retryPaymentStatusPolling}>Kiểm tra lại trạng thái</button>
+                    </div>
                   )}
                   {paymentResult === 'unavailable' && (
                     <div className="payment-status failed" role="alert"><strong>Không thể tiếp tục đơn hàng</strong><p>{bookingError}</p><button className="secondary" type="button" onClick={returnToSeats}>Quay lại chọn ghế</button></div>

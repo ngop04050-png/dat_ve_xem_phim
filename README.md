@@ -153,7 +153,7 @@ Sau khi đăng nhập bằng tài khoản Admin, truy cập trang `/admin` để
 
 ## 11. Thanh toán PayOS
 
-Backend dùng `@payos/node` 2.0.6. Số tiền được tính ở backend theo giá cố định 95.000 VNĐ/ghế; mã đơn hàng PayOS và thông tin thanh toán được lưu cùng booking trong Firestore. Chỉ webhook được xác minh bằng `payos.webhooks.verify()` mới được phép chuyển booking PayOS sang `paid`; thông tin redirect từ trình duyệt không xác nhận giao dịch.
+Backend dùng `@payos/node` 2.0.6. Booking mới được tính ở backend theo giá cố định 30.000 VNĐ/ghế; booking cũ tiếp tục dùng đơn giá đã lưu (bao gồm booking PayOS còn pending). Mã đơn hàng PayOS và thông tin thanh toán được lưu cùng booking trong Firestore. Chỉ webhook được xác minh bằng `payos.webhooks.verify()` mới được phép chuyển booking PayOS sang `paid`; thông tin redirect từ trình duyệt không xác nhận giao dịch.
 
 Trên Render, thêm các biến môi trường backend:
 
@@ -172,11 +172,13 @@ Trong cấu hình webhook của kênh PayOS, đăng ký URL công khai:
 https://dat-ve-xem-phim-9ror.onrender.com/api/payments/payos/webhook
 ```
 
-PayOS phải truy cập được endpoint này qua HTTPS. Khi đủ cả ba credentials, booking mới dùng PayOS; nếu khai báo thiếu credential, backend từ chối thanh toán thay vì tự chuyển về DEMO. Chế độ DEMO vẫn được giữ cho các booking mang `paymentMode: DEMO` để không mất luồng kiểm tra cũ. Không xác nhận giao dịch chuyển tiền thật chỉ để thử nghiệm.
+PayOS phải truy cập được endpoint này qua HTTPS. Khi đủ cả ba credentials, booking mới dùng PayOS. Nếu thiếu hoặc cấu hình chưa đầy đủ, booking mới không tự chuyển sang DEMO và API PayOS từ chối tạo thanh toán với HTTP 503. Chế độ DEMO chỉ được bật rõ ràng bằng `ENABLE_DEMO_PAYMENTS=true` khi `NODE_ENV` là `development` hoặc `test`; production luôn từ chối DEMO dù có đặt cờ này. Các booking DEMO cũ vẫn có thể xem và quản lý, nhưng không thể thanh toán DEMO trên production. Không xác nhận giao dịch chuyển tiền thật chỉ để thử nghiệm.
+
+Tài liệu PayOS công khai hiện không nêu bảo đảm retry theo HTTP status cho webhook. Backend chỉ trả HTTP 202 sau khi receipt đã được lưu; không dựa vào PayOS gửi lại để xử lý sự kiện. Admin đã xác thực có thể xem receipt chưa xử lý tại `GET /api/admin/payos/reconciliation` (dùng `?cursor=<nextCursor>` để phân trang) và yêu cầu đối soát tại `POST /api/admin/payos/reconciliation/:groupId/:eventId`. Khi đối soát, backend xác minh lại chữ ký payload đã lưu rồi chạy lại các kiểm tra đơn hàng, số tiền, mã link, reference, thời hạn và seat lock. Receipt thiếu payload có chữ ký hoặc không đủ điều kiện vẫn chờ đối soát, không tự xác nhận thanh toán.
 
 ## 12. Thanh toán DEMO
 
-Khi chưa có biến PayOS, booking mới dùng chế độ DEMO để duy trì khả năng kiểm tra luồng đặt vé mà không chuyển tiền thật. Khi có đủ credentials, booking mới chuyển sang PayOS; booking DEMO cũ vẫn chỉ có thể thanh toán qua endpoint DEMO. Không nhập số thẻ, mật khẩu hay OTP vào chế độ DEMO.
+Để thử nghiệm cục bộ/CI, đặt `NODE_ENV=development` (hoặc `test`) và `ENABLE_DEMO_PAYMENTS=true`. Thiếu biến, đặt giá trị khác `true`, hoặc dùng môi trường khác sẽ tắt DEMO. Nếu PayOS chưa đủ credentials và DEMO không được bật rõ ràng, booking mới vẫn không thể thanh toán; API trả lỗi cấu hình thay vì xác nhận giao dịch mô phỏng. Không nhập số thẻ, mật khẩu hay OTP vào chế độ DEMO.
 
 ## 13. Kiểm tra
 

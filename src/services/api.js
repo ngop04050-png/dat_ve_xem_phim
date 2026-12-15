@@ -15,6 +15,7 @@ export async function authenticatedRequest(path, user, options = {}) {
     const error = new Error(result.error || 'Không thể hoàn tất yêu cầu.')
     error.status = response.status
     error.code = result.code
+    error.responseBody = result
     throw error
   }
 

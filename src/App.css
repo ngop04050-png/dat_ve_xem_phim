@@ -369,13 +369,29 @@
 .payment-status.failed { background: rgba(237,58,58,.1); color: #ff9a9a; }
 .payment-status p { margin: 4px 0 10px; }
 .payment-status .secondary { min-height: 36px; }
-.payos-qr-panel { display: grid; justify-items: center; gap: 16px; margin-top: 20px; padding: 18px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); }
-.payos-qr-image { width: min(240px,100%); aspect-ratio: 1; padding: 8px; border-radius: var(--radius-sm); background: #fff; }
-.payos-payment-details { width: 100%; display: grid; gap: 10px; margin: 0; }
-.payos-payment-details div { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; }
+.payment-methods:has(.payos-qr-panel) { position: relative; overflow: hidden; border-color: rgba(237,58,58,.28); background: #14171d; }
+.payment-methods:has(.payos-qr-panel)::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--color-accent); }
+.payos-payment-title { margin: 0 0 8px; color: #f4f5f7; font: 600 clamp(22px,3vw,28px)/1.2 var(--font-display); letter-spacing: 0; text-wrap: balance; }
+.payos-payment-intro { margin: 0 0 20px; color: var(--color-secondary); font-size: 13px; line-height: 1.65; }
+.payos-qr-panel { display: grid; justify-items: stretch; gap: 20px; margin-top: 20px; padding: 24px; border: 1px solid rgba(235,240,248,.12); border-radius: 14px; background: #0d1117; box-shadow: 0 18px 48px rgba(0,0,0,.24); }
+.payos-qr-stage { display: grid; justify-items: center; gap: 12px; padding: 20px; border: 1px solid rgba(235,240,248,.08); border-radius: 10px; background: #171d26; }
+.payos-qr-label { color: #aab2bd; font-size: 11px; font-weight: 500; letter-spacing: .04em; }
+.payos-qr-image { width: min(240px,100%); aspect-ratio: 1; padding: 10px; border: 1px solid rgba(0,0,0,.12); border-radius: 8px; background: #fff; }
+.payos-amount { display: grid; justify-items: center; gap: 4px; padding: 4px 0; }
+.payos-amount span { color: var(--color-muted); font-size: 12px; }
+.payos-amount strong { color: #fff; font: 600 clamp(28px,5vw,36px)/1.2 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.payos-payment-details { width: 100%; display: grid; gap: 8px; margin: 0; }
+.payos-payment-details > div { display: grid; grid-template-columns: minmax(112px,.42fr) minmax(0,.58fr); align-items: center; gap: 12px; min-height: 52px; padding: 10px 12px; border: 1px solid rgba(235,240,248,.08); border-radius: 8px; background: #121720; font-size: 12px; }
 .payos-payment-details dt { color: var(--color-muted); }
-.payos-payment-details dd { margin: 0; color: var(--color-text); text-align: right; overflow-wrap: anywhere; }
-.payos-checkout-link { color: #ff8585; font-size: 13px; font-weight: 600; text-align: center; }
+.payos-payment-details dd { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: 0; color: var(--color-text); text-align: right; overflow-wrap: anywhere; }
+.payos-payment-details dd > span { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.payos-copy-button { flex: 0 0 auto; min-height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid rgba(235,240,248,.12); border-radius: 6px; background: #1b222c; color: #c7cdd6; font-size: 11px; transition: background-color var(--duration) var(--ease), border-color var(--duration) var(--ease), color var(--duration) var(--ease); }
+.payos-copy-button:hover { border-color: rgba(235,240,248,.24); background: #222a35; color: #fff; }
+.payos-checkout-link { display: inline-flex; justify-self: center; align-items: center; min-height: 40px; color: #ff8585; font-size: 13px; font-weight: 500; text-align: center; }
+.payos-state { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 12px 14px; border: 1px solid rgba(235,240,248,.1); border-radius: 8px; background: #151a22; color: #bec5cf; font-size: 12px; line-height: 1.5; }
+.payos-state.pending svg { color: #f0b86c; }
+.payos-state.success { border-color: rgba(101,204,139,.28); background: rgba(101,204,139,.08); color: #a7dab9; }
+.payos-state.success svg { color: #72d59b; }
 .confirmation-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 24px; }
 .confirmation-actions button { min-height: 42px; }
 
@@ -404,6 +420,32 @@
 .admin-table td button { border: 0; background: none; color: #ff6969; margin-right: 8px; }
 .admin-payment-alert { display: block; max-width: 240px; margin-top: 6px; color: #ff9a9a; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .admin-error { min-height: 180px; border: 1px dashed var(--color-border); border-radius: var(--radius-md); }
+.payos-reconciliation-heading { align-items: start; margin-bottom: 18px; }
+.payos-reconciliation-heading h2 { margin-bottom: 8px; }
+.payos-reconciliation-heading .account-intro { margin-bottom: 0; }
+.payos-reconciliation-list { display: grid; gap: 14px; }
+.payos-reconciliation-card { min-width: 0; padding: 18px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-raised); }
+.payos-reconciliation-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; color: var(--color-muted); font-size: 12px; }
+.payos-reconciliation-status { display: inline-flex; align-items: center; min-height: 26px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.payos-reconciliation-status.pending { background: rgba(255, 190, 92, .12); color: #ffd18a; }
+.payos-reconciliation-status.unavailable { background: rgba(255, 105, 105, .12); color: #ff9a9a; }
+.payos-reconciliation-fields, .payos-reconciliation-detail-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.payos-reconciliation-fields div, .payos-reconciliation-detail-fields div { min-width: 0; }
+.payos-reconciliation-fields dt, .payos-reconciliation-detail-fields dt { margin-bottom: 4px; color: var(--color-muted); font-size: 11px; }
+.payos-reconciliation-fields dd, .payos-reconciliation-detail-fields dd { margin: 0; overflow-wrap: anywhere; color: var(--color-text); font-size: 13px; }
+.payos-reconciliation-details { margin-top: 14px; border-top: 1px solid var(--color-border); }
+.payos-reconciliation-details summary { width: fit-content; padding: 12px 0; color: #ff8585; cursor: pointer; font-size: 13px; font-weight: 600; }
+.payos-reconciliation-detail-fields { padding: 4px 0 12px; }
+.payos-reconciliation-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.payos-reconciliation-actions .account-intro { margin: 0; font-size: 12px; }
+.payos-reconciliation-actions button { min-height: 40px; }
+.payos-reconciliation-notice { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: 13px; line-height: 1.5; }
+.payos-reconciliation-notice.success { border-color: rgba(101, 204, 139, .4); color: #9de4b5; }
+.payos-reconciliation-notice.info { color: var(--color-secondary); }
+.payos-reconciliation-notice.warning { border-color: rgba(255, 190, 92, .4); color: #ffd18a; }
+.payos-reconciliation-notice.error { border-color: rgba(255, 105, 105, .4); color: #ff9a9a; }
+.payos-reconciliation-pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 20px; }
+.payos-reconciliation-pagination span { color: var(--color-secondary); font-size: 13px; }
 
 .account-page { min-height: calc(100vh - 72px); display: grid; place-items: start center; padding: 64px 20px; }
 .account-card { width: min(440px,100%); padding: 32px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
@@ -530,6 +572,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   .booking-page { grid-template-columns: minmax(0,1fr); }
   .payment-layout { grid-template-columns: minmax(0,1fr); width: calc(100% - 32px); gap: 14px; padding: 28px 0; }
   .payment-order, .payment-methods { padding: 20px; }
+  .payos-qr-panel { padding: 20px; }
   .account-page { min-height: calc(100vh - 64px); padding: 40px 20px; }
   .auth-page { min-height: 100vh; padding: 0; }
   .auth-panel { padding: 36px 28px; }
@@ -559,6 +602,11 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   .admin-heading h1 { font-size: 30px; }
   .admin-nav { grid-template-columns: repeat(2,1fr); }
   .admin-content { padding: 16px 12px; }
+  .payos-reconciliation-card { padding: 14px 12px; }
+  .payos-reconciliation-card-heading, .payos-reconciliation-actions { align-items: flex-start; flex-direction: column; }
+  .payos-reconciliation-fields, .payos-reconciliation-detail-fields { grid-template-columns: 1fr; gap: 10px; }
+  .payos-reconciliation-heading { align-items: stretch; }
+  .payos-reconciliation-pagination { gap: 8px; }
   .admin-stats { grid-template-columns: 1fr; }
   .admin-toolbar { align-items: stretch; flex-direction: column; }
   .admin-toolbar input { min-width: 0; width: 100%; }
@@ -585,6 +633,12 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   .payment-movie img, .payment-poster-placeholder { flex-basis: 76px; width: 76px; }
   .payment-movie h2 { font-size: 17px; }
   .payment-total strong { font-size: 20px; }
+  .payos-payment-title { font-size: 21px; }
+  .payos-qr-panel { padding: 16px; }
+  .payos-qr-stage { padding: 16px 12px; }
+  .payos-payment-details > div { grid-template-columns: 1fr; gap: 6px; }
+  .payos-payment-details dd { justify-content: space-between; text-align: left; }
+  .payos-copy-button { min-height: 34px; }
   .success-card { padding: 28px 20px; }
 }
 @media (max-width: 390px) {
