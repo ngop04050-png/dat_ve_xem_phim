@@ -1,6 +1,8 @@
 import express from 'express'
 import cors from 'cors'
+import { randomInt } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { InvalidSignatureError, PayOS, WebhookError } from '@payos/node'
 import { applicationDefault, cert, getApps, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
@@ -31,7 +33,18 @@ let showtimes = ['14:30', '17:00', '19:30', '21:45']
 const seatPrice = 95000
 const bookingLifetimeMs = 15 * 60 * 1000
 const demoPaymentMethods = new Set(['bank_transfer_demo', 'wallet_demo', 'card_demo'])
+const payosCredentials = {
+  clientId: process.env.PAYOS_CLIENT_ID?.trim(),
+  apiKey: process.env.PAYOS_API_KEY?.trim(),
+  checksumKey: process.env.PAYOS_CHECKSUM_KEY?.trim(),
+}
+const payosConfigured = Object.values(payosCredentials).every(Boolean)
+const payosConfigurationStarted = Object.values(payosCredentials).some(Boolean)
+const paymentModeForNewBookings = payosConfigured ? 'PAYOS' : 'DEMO'
+const payos = payosConfigured ? new PayOS(payosCredentials) : null
+const frontendUrl = process.env.FRONTEND_URL || 'https://dat-ve-xem-phim-one.vercel.app'
 const inMemoryBookings = new Map()
+const inMemoryPayOSOrders = new Map()
 let bookingMutation = Promise.resolve()
 
 const hasValidPoster = (movie) => {
@@ -136,6 +149,14 @@ const validateSeats = (seats) => (
 const occupiedDefault = new Set(['A3', 'A4', 'B6', 'C2', 'C7', 'D5', 'D6', 'E1', 'F8', 'G4', 'H2', 'H3'])
 
 const seatKey = (movieId, date, time, seat) => `${movieId}|${date}|${time}|${seat}`
+const bookingExpired = (booking) => Boolean(booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now())
+
+const paymentReturnUrl = (bookingId, result) => {
+  const url = new URL('/payment-return', frontendUrl)
+  url.searchParams.set('bookingId', bookingId)
+  url.searchParams.set('result', result)
+  return url.toString()
+}
 
 const getOccupiedSeats = async (movieId, date, time) => {
   const occupied = new Set(occupiedDefault)
@@ -233,10 +254,34 @@ app.get('/api/bookings/:id', requireAuth, async (request, response) => {
   try {
     let booking
     if (firestore) {
-      const document = await firestore.collection('bookings').doc(request.params.id).get()
-      if (document.exists) booking = { id: document.id, ...document.data() }
+      const reference = firestore.collection('bookings').doc(request.params.id)
+      booking = await firestore.runTransaction(async (transaction) => {
+        const document = await transaction.get(reference)
+        if (!document.exists) return null
+        const current = { id: document.id, ...document.data() }
+        if (current.uid !== request.authUser.uid && request.authUser.admin !== true && !getAdminUids().has(request.authUser.uid)) {
+          return current
+        }
+        if (!['pending', 'payment_failed'].includes(current.status) || !bookingExpired(current)) return current
+
+        const lockReferences = current.seats.map((seat) => firestore.collection('seat_locks')
+          .doc(seatKey(current.movieId, current.date, current.time, seat)))
+        const locks = await Promise.all(lockReferences.map((lockReference) => transaction.get(lockReference)))
+        const expiredAt = new Date().toISOString()
+        const updated = { ...current, status: 'expired', paymentStatus: 'expired', updatedAt: expiredAt }
+        transaction.update(reference, { status: 'expired', paymentStatus: 'expired', updatedAt: expiredAt })
+        locks.forEach((lock, index) => {
+          if (lock.exists && lock.data().bookingId === current.id) transaction.delete(lockReferences[index])
+        })
+        return updated
+      })
     } else {
       booking = inMemoryBookings.get(request.params.id)
+      if (booking && booking.uid === request.authUser.uid
+        && ['pending', 'payment_failed'].includes(booking.status) && bookingExpired(booking)) {
+        booking = { ...booking, status: 'expired', paymentStatus: 'expired', updatedAt: new Date().toISOString() }
+        inMemoryBookings.set(booking.id, booking)
+      }
     }
     if (!booking) return response.status(404).json({ error: 'Không tìm thấy vé.' })
     if (booking.uid !== request.authUser.uid && request.authUser.admin !== true && !getAdminUids().has(request.authUser.uid)) {
@@ -261,7 +306,7 @@ app.delete('/api/bookings/:id', requireAuth, async (request, response) => {
           return { status: 403, body: { error: 'Bạn không có quyền hủy vé này.' } }
         }
         if (booking.status === 'paid') {
-          return { status: 409, body: { error: 'Vé đã thanh toán DEMO, không thể hủy tại bước này.' } }
+          return { status: 409, body: { error: 'Vé đã thanh toán, không thể hủy tại bước này.' } }
         }
         if (['cancelled', 'expired'].includes(booking.status)) return { status: 200, body: booking }
 
@@ -280,13 +325,22 @@ app.delete('/api/bookings/:id', requireAuth, async (request, response) => {
         })
         return { status: 200, body: { ...booking, ...updated } }
       })
+      if (result.status === 200 && ['cancelled', 'expired'].includes(result.body.status)
+        && result.body.paymentMode === 'PAYOS'
+        && ['PENDING', 'CREATING', 'FAILED'].includes(result.body.payosPayment?.status) && payos) {
+        try {
+          await payos.paymentRequests.cancel(result.body.payosPayment.orderCode, 'Booking cancelled by customer')
+        } catch (error) {
+          console.error('Không thể hủy link PayOS sau khi hủy vé:', error.code || error.message)
+        }
+      }
       return response.status(result.status).json(result.body)
     }
 
     const booking = inMemoryBookings.get(request.params.id)
     if (!booking) return response.status(404).json({ error: 'Không tìm thấy vé.' })
     if (booking.uid !== request.authUser.uid) return response.status(403).json({ error: 'Bạn không có quyền hủy vé này.' })
-    if (booking.status === 'paid') return response.status(409).json({ error: 'Vé đã thanh toán DEMO, không thể hủy tại bước này.' })
+    if (booking.status === 'paid') return response.status(409).json({ error: 'Vé đã thanh toán, không thể hủy tại bước này.' })
     if (['cancelled', 'expired'].includes(booking.status)) return response.json(booking)
     const expired = booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now()
     const updated = {
@@ -296,6 +350,14 @@ app.delete('/api/bookings/:id', requireAuth, async (request, response) => {
       updatedAt: new Date().toISOString(),
     }
     inMemoryBookings.set(booking.id, updated)
+    if (['cancelled', 'expired'].includes(updated.status) && updated.paymentMode === 'PAYOS'
+      && ['PENDING', 'CREATING', 'FAILED'].includes(updated.payosPayment?.status) && payos) {
+      try {
+        await payos.paymentRequests.cancel(updated.payosPayment.orderCode, 'Booking cancelled by customer')
+      } catch (error) {
+        console.error('Không thể hủy link PayOS sau khi hủy vé:', error.code || error.message)
+      }
+    }
     return response.json(updated)
   } catch (error) {
     console.error('Không thể hủy vé:', error.code || error.message)
@@ -333,7 +395,7 @@ app.post('/api/bookings', requireAuth, async (request, response) => {
       roomName: 'Rạp 5',
       status: 'pending',
       paymentStatus: 'not_started',
-      paymentMode: 'DEMO',
+      paymentMode: paymentModeForNewBookings,
       createdAt: createdAt.toISOString(),
       expiresAt,
       updatedAt: createdAt.toISOString(),
@@ -399,6 +461,426 @@ app.post('/api/bookings', requireAuth, async (request, response) => {
   return response.status(result.status).json(result.body)
 })
 
+app.post('/api/bookings/:id/payment/payos', requireAuth, async (request, response) => {
+  if (!payos) {
+    return response.status(503).json({
+      code: 'PAYOS_NOT_CONFIGURED',
+      error: payosConfigurationStarted
+        ? 'Cấu hình PayOS chưa đầy đủ trên máy chủ.'
+        : 'Thanh toán PayOS chưa được cấu hình trên máy chủ.',
+    })
+  }
+  if (!firestore) {
+    return response.status(503).json({
+      code: 'PAYOS_STORAGE_UNAVAILABLE',
+      error: 'Thanh toán PayOS yêu cầu Firestore được cấu hình để lưu trạng thái đơn hàng.',
+    })
+  }
+
+  const bookingId = request.params.id
+  const bookingReference = firestore?.collection('bookings').doc(bookingId)
+  const now = new Date().toISOString()
+
+  try {
+    let preparation
+    if (firestore) {
+      preparation = await firestore.runTransaction(async (transaction) => {
+        const document = await transaction.get(bookingReference)
+        if (!document.exists) return { status: 404, body: { error: 'Không tìm thấy vé.' } }
+        const booking = { id: document.id, ...document.data() }
+        if (booking.uid !== request.authUser.uid) {
+          return { status: 403, body: { error: 'Bạn không có quyền thanh toán vé này.' } }
+        }
+        if (booking.status === 'paid') return { status: 200, body: booking, action: 'done' }
+        if (booking.paymentMode !== 'PAYOS') {
+          return { status: 409, body: { error: 'Đơn hàng này không sử dụng thanh toán PayOS.' } }
+        }
+        if (['cancelled', 'expired'].includes(booking.status) || bookingExpired(booking)) {
+          return { status: 410, body: { code: 'BOOKING_EXPIRED', error: 'Đơn hàng đã hết hạn hoặc đã bị hủy.' } }
+        }
+        if (booking.status !== 'pending') {
+          return { status: 409, body: { error: 'Trạng thái đơn hàng không cho phép thanh toán.' } }
+        }
+        const expectedTotal = Array.isArray(booking.seats) ? booking.seats.length * seatPrice : 0
+        if (!expectedTotal || booking.total !== expectedTotal || booking.seatPrice !== seatPrice) {
+          return { status: 409, body: { error: 'Thông tin số tiền của đơn hàng không hợp lệ.' } }
+        }
+        if (booking.payosPayment?.status === 'PENDING' && booking.payosPayment.qrCode) {
+          return { status: 200, body: booking, action: 'done' }
+        }
+        if (booking.payosPayment?.status === 'CREATING') {
+          const createdAt = Date.parse(booking.payosPayment.createdAt)
+          if (Number.isFinite(createdAt) && Date.now() - createdAt < 120000) {
+            return { status: 202, body: booking, action: 'busy' }
+          }
+          return { status: 200, body: booking, action: 'recover' }
+        }
+        if (booking.payosPayment?.status === 'FAILED') {
+          return { status: 200, body: booking, action: 'recover' }
+        }
+        if (booking.payosPayment) {
+          return { status: 409, body: { code: 'PAYMENT_ALREADY_STARTED', error: 'Đơn hàng đã có giao dịch PayOS. Hãy kiểm tra trạng thái thay vì tạo link mới.' } }
+        }
+
+        const lockReferences = booking.seats.map((seat) => firestore.collection('seat_locks')
+          .doc(seatKey(booking.movieId, booking.date, booking.time, seat)))
+        const locks = await Promise.all(lockReferences.map((reference) => transaction.get(reference)))
+        const invalidLock = locks.findIndex((lock) => (
+          !lock.exists
+          || lock.data().bookingId !== booking.id
+          || !lock.data().expiresAt
+          || Date.parse(lock.data().expiresAt) <= Date.now()
+        ))
+        if (invalidLock >= 0) {
+          return {
+            status: 409,
+            body: { code: 'SEAT_UNAVAILABLE', error: `Ghế ${booking.seats[invalidLock]} không còn được giữ.` },
+          }
+        }
+
+        let orderCode
+        let orderReference
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          const candidate = randomInt(100000000, 2147483647)
+          const candidateReference = firestore.collection('payos_orders').doc(String(candidate))
+          const candidateDocument = await transaction.get(candidateReference)
+          if (!candidateDocument.exists) {
+            orderCode = candidate
+            orderReference = candidateReference
+            break
+          }
+        }
+        if (!orderCode) throw new Error('Unable to allocate a unique PayOS order code.')
+
+        const payment = {
+          orderCode,
+          amount: expectedTotal,
+          description: `CP${orderCode.toString(36).toUpperCase()}`,
+          status: 'CREATING',
+          createdAt: now,
+          expiresAt: booking.expiresAt,
+        }
+        transaction.set(orderReference, {
+          bookingId,
+          uid: booking.uid,
+          amount: expectedTotal,
+          status: 'CREATING',
+          createdAt: now,
+        })
+        transaction.update(bookingReference, {
+          paymentMode: 'PAYOS',
+          paymentStatus: 'creating',
+          payosPayment: payment,
+          updatedAt: now,
+        })
+        return {
+          status: 200,
+          body: { ...booking, paymentMode: 'PAYOS', paymentStatus: 'creating', payosPayment: payment },
+          action: 'create',
+        }
+      })
+    } else {
+      const booking = inMemoryBookings.get(bookingId)
+      if (!booking) return response.status(404).json({ error: 'Không tìm thấy vé.' })
+      if (booking.uid !== request.authUser.uid) return response.status(403).json({ error: 'Bạn không có quyền thanh toán vé này.' })
+      if (booking.status === 'paid') return response.json(booking)
+      if (booking.paymentMode !== 'PAYOS') return response.status(409).json({ error: 'Đơn hàng này không sử dụng thanh toán PayOS.' })
+      if (['cancelled', 'expired'].includes(booking.status) || bookingExpired(booking)) {
+        return response.status(410).json({ code: 'BOOKING_EXPIRED', error: 'Đơn hàng đã hết hạn hoặc đã bị hủy.' })
+      }
+      if (booking.status !== 'pending') return response.status(409).json({ error: 'Trạng thái đơn hàng không cho phép thanh toán.' })
+      const expectedTotal = booking.seats.length * seatPrice
+      if (booking.total !== expectedTotal || booking.seatPrice !== seatPrice) {
+        return response.status(409).json({ error: 'Thông tin số tiền của đơn hàng không hợp lệ.' })
+      }
+      if (booking.payosPayment?.status === 'PENDING' && booking.payosPayment.qrCode) return response.json(booking)
+      if (booking.payosPayment?.status === 'CREATING') {
+        const createdAt = Date.parse(booking.payosPayment.createdAt)
+        if (Number.isFinite(createdAt) && Date.now() - createdAt < 120000) {
+          return response.status(202).json(booking)
+        }
+        preparation = { status: 200, body: booking, action: 'recover' }
+      } else if (booking.payosPayment?.status === 'FAILED') {
+        preparation = { status: 200, body: booking, action: 'recover' }
+      }
+      if (!preparation) {
+        if (booking.payosPayment) {
+          return response.status(409).json({ code: 'PAYMENT_ALREADY_STARTED', error: 'Đơn hàng đã có giao dịch PayOS. Hãy kiểm tra trạng thái thay vì tạo link mới.' })
+        }
+        const orderCode = randomInt(100000000, 2147483647)
+        if (inMemoryPayOSOrders.has(orderCode)) return response.status(503).json({ error: 'Không thể tạo mã đơn hàng PayOS.' })
+        const payment = {
+          orderCode,
+          amount: expectedTotal,
+          description: `CP${orderCode.toString(36).toUpperCase()}`,
+          status: 'CREATING',
+          createdAt: now,
+          expiresAt: booking.expiresAt,
+        }
+        inMemoryPayOSOrders.set(orderCode, { bookingId, uid: booking.uid, amount: expectedTotal, status: 'CREATING' })
+        const updatedBooking = { ...booking, paymentMode: 'PAYOS', paymentStatus: 'creating', payosPayment: payment, updatedAt: now }
+        inMemoryBookings.set(bookingId, updatedBooking)
+        preparation = { status: 200, body: updatedBooking, action: 'create' }
+      }
+    }
+
+    if (preparation.action === 'done' || preparation.action === 'busy') {
+      return response.status(preparation.status).json(preparation.body)
+    }
+    if (preparation.action === 'recover') {
+      const booking = preparation.body
+      const payment = booking.payosPayment
+      const existingPayment = await payos.paymentRequests.get(payment.orderCode)
+      if (existingPayment.orderCode !== payment.orderCode || existingPayment.amount !== payment.amount) {
+        throw new Error('Existing PayOS payment does not match the reserved order.')
+      }
+
+      const checkoutUrl = `https://pay.payos.vn/web/${encodeURIComponent(existingPayment.id)}`
+      const recoveredPayment = {
+        ...payment,
+        status: existingPayment.status,
+        paymentLinkId: existingPayment.id,
+        checkoutUrl,
+        qrCode: existingPayment.status === 'PENDING' ? checkoutUrl : null,
+        qrCodeType: existingPayment.status === 'PENDING' ? 'checkout_url' : undefined,
+      }
+      const recoveredBooking = await firestore.runTransaction(async (transaction) => {
+        const [currentDocument, orderDocument] = await Promise.all([
+          transaction.get(bookingReference),
+          transaction.get(firestore.collection('payos_orders').doc(String(payment.orderCode))),
+        ])
+        if (!currentDocument.exists || !orderDocument.exists) return null
+        const currentBooking = { id: currentDocument.id, ...currentDocument.data() }
+        if (currentBooking.payosPayment?.orderCode !== payment.orderCode) return null
+        const webhookProcessed = Boolean(currentBooking.payosPayment?.transactionReference)
+        const preservePaymentState = webhookProcessed
+          || (currentBooking.status === 'paid' && currentBooking.paymentStatus === 'paid')
+          || currentBooking.status !== 'pending'
+          || ['refund_required', 'amount_mismatch'].includes(currentBooking.paymentStatus)
+        const expired = currentBooking.status === 'pending' && bookingExpired(currentBooking)
+        const expiredLockReferences = expired
+          ? currentBooking.seats.map((seat) => firestore.collection('seat_locks')
+            .doc(seatKey(currentBooking.movieId, currentBooking.date, currentBooking.time, seat)))
+          : []
+        const expiredLocks = await Promise.all(expiredLockReferences.map((reference) => transaction.get(reference)))
+        const currentPaymentStatus = preservePaymentState
+          ? currentBooking.paymentStatus
+          : ['cancelled', 'expired'].includes(currentBooking.status)
+            ? currentBooking.paymentStatus
+            : expired ? 'expired'
+            : ['PENDING', 'PAID'].includes(existingPayment.status)
+              ? 'pending'
+              : String(existingPayment.status).toLowerCase()
+        const paymentForStorage = preservePaymentState
+          ? { ...recoveredPayment, ...currentBooking.payosPayment }
+          : recoveredPayment
+        const updatedAt = new Date().toISOString()
+        transaction.update(bookingReference, {
+          ...(expired ? { status: 'expired' } : {}),
+          payosPayment: paymentForStorage,
+          paymentStatus: currentPaymentStatus,
+          updatedAt,
+        })
+        expiredLocks.forEach((lock, index) => {
+          if (lock.exists && lock.data().bookingId === currentBooking.id) transaction.delete(expiredLockReferences[index])
+        })
+        transaction.update(firestore.collection('payos_orders').doc(String(payment.orderCode)), {
+          status: webhookProcessed ? orderDocument.data().status : existingPayment.status,
+          paymentLinkId: existingPayment.id,
+          updatedAt,
+        })
+        return { ...currentBooking, payosPayment: paymentForStorage, paymentStatus: currentPaymentStatus, updatedAt }
+      })
+      if (
+        !recoveredBooking
+        || ['cancelled', 'expired'].includes(recoveredBooking.status)
+        || (recoveredBooking.status !== 'pending' && recoveredBooking.status !== 'paid')
+        || ['refund_required', 'amount_mismatch'].includes(recoveredBooking.paymentStatus)
+        || (recoveredBooking.status !== 'paid' && bookingExpired(recoveredBooking))
+      ) {
+        try {
+          await payos.paymentRequests.cancel(payment.orderCode, 'Booking is no longer active')
+        } catch (error) {
+          console.error('Không thể hủy link PayOS không còn đơn hàng:', error.code || error.message)
+        }
+        return response.status(410).json({ code: 'BOOKING_EXPIRED', error: 'Đơn hàng đã hết hạn hoặc đã bị hủy.' })
+      }
+      return response.json(recoveredBooking)
+    }
+    if (preparation.status !== 200 || preparation.action !== 'create') {
+      return response.status(preparation.status).json(preparation.body)
+    }
+
+    const booking = preparation.body
+    const payment = booking.payosPayment
+    const createdPayment = await payos.paymentRequests.create({
+      orderCode: payment.orderCode,
+      amount: payment.amount,
+      description: payment.description,
+      buyerEmail: booking.email || undefined,
+      items: [{
+        name: `Ve xem phim ${booking.movieTitle}`.slice(0, 100),
+        quantity: booking.seats.length,
+        price: booking.seatPrice,
+      }],
+      returnUrl: paymentReturnUrl(bookingId, 'returned'),
+      cancelUrl: paymentReturnUrl(bookingId, 'cancelled'),
+      expiredAt: Math.floor(Date.parse(booking.expiresAt) / 1000),
+    })
+    const completedPayment = {
+      ...payment,
+      status: createdPayment.status,
+      bin: createdPayment.bin,
+      accountNumber: createdPayment.accountNumber,
+      accountName: createdPayment.accountName,
+      paymentLinkId: createdPayment.paymentLinkId,
+      checkoutUrl: createdPayment.checkoutUrl,
+      qrCode: createdPayment.qrCode,
+    }
+
+    let completedBooking
+    if (firestore) {
+      const orderReference = firestore.collection('payos_orders').doc(String(payment.orderCode))
+      completedBooking = await firestore.runTransaction(async (transaction) => {
+        const [currentDocument, orderDocument] = await Promise.all([
+          transaction.get(bookingReference),
+          transaction.get(orderReference),
+        ])
+        if (!currentDocument.exists || !orderDocument.exists) return null
+        const currentBooking = { id: currentDocument.id, ...currentDocument.data() }
+        if (currentBooking.payosPayment?.orderCode !== payment.orderCode) return null
+        const updatedAt = new Date().toISOString()
+        const webhookProcessed = Boolean(currentBooking.payosPayment?.transactionReference)
+        const alreadyPaid = currentBooking.status === 'paid'
+          && currentBooking.paymentMode === 'PAYOS'
+          && currentBooking.paymentStatus === 'paid'
+        const expired = currentBooking.status === 'pending' && bookingExpired(currentBooking)
+        const expiredLockReferences = expired
+          ? currentBooking.seats.map((seat) => firestore.collection('seat_locks')
+            .doc(seatKey(currentBooking.movieId, currentBooking.date, currentBooking.time, seat)))
+          : []
+        const expiredLocks = await Promise.all(expiredLockReferences.map((reference) => transaction.get(reference)))
+        const preservePaymentState = webhookProcessed
+          || alreadyPaid
+          || currentBooking.status !== 'pending'
+          || ['refund_required', 'amount_mismatch'].includes(currentBooking.paymentStatus)
+        const currentPaymentStatus = preservePaymentState || ['cancelled', 'expired'].includes(currentBooking.status)
+          ? currentBooking.paymentStatus
+          : expired ? 'expired'
+          : createdPayment.status === 'PAID' || createdPayment.status === 'PENDING'
+            ? 'pending'
+            : String(createdPayment.status).toLowerCase()
+        const paymentForStorage = preservePaymentState
+          ? { ...completedPayment, ...currentBooking.payosPayment }
+          : completedPayment
+        transaction.update(bookingReference, {
+          ...(expired ? { status: 'expired' } : {}),
+          payosPayment: paymentForStorage,
+          paymentStatus: currentPaymentStatus,
+          updatedAt,
+        })
+        expiredLocks.forEach((lock, index) => {
+          if (lock.exists && lock.data().bookingId === currentBooking.id) transaction.delete(expiredLockReferences[index])
+        })
+        transaction.update(orderReference, {
+          status: webhookProcessed ? orderDocument.data().status : alreadyPaid ? 'PAID' : createdPayment.status,
+          paymentLinkId: createdPayment.paymentLinkId,
+        })
+        return { ...currentBooking, payosPayment: paymentForStorage, paymentStatus: currentPaymentStatus, updatedAt }
+      })
+    } else {
+      const currentBooking = inMemoryBookings.get(bookingId)
+      if (currentBooking?.payosPayment?.orderCode === payment.orderCode) {
+        const alreadyPaid = currentBooking.status === 'paid'
+          && currentBooking.paymentMode === 'PAYOS'
+          && currentBooking.paymentStatus === 'paid'
+        const webhookProcessed = Boolean(currentBooking.payosPayment?.transactionReference)
+        const preservePaymentState = webhookProcessed
+          || alreadyPaid
+          || currentBooking.status !== 'pending'
+          || ['refund_required', 'amount_mismatch'].includes(currentBooking.paymentStatus)
+        const currentPaymentStatus = preservePaymentState || ['cancelled', 'expired'].includes(currentBooking.status)
+          ? currentBooking.paymentStatus
+          : createdPayment.status === 'PAID' || createdPayment.status === 'PENDING'
+            ? 'pending'
+            : String(createdPayment.status).toLowerCase()
+        const paymentForStorage = preservePaymentState
+          ? { ...completedPayment, ...currentBooking.payosPayment }
+          : completedPayment
+        completedBooking = {
+          ...currentBooking,
+          payosPayment: paymentForStorage,
+          paymentStatus: currentPaymentStatus,
+          updatedAt: new Date().toISOString(),
+        }
+        inMemoryBookings.set(bookingId, completedBooking)
+        inMemoryPayOSOrders.set(payment.orderCode, {
+          ...inMemoryPayOSOrders.get(payment.orderCode),
+          status: createdPayment.status,
+          paymentLinkId: createdPayment.paymentLinkId,
+        })
+      }
+    }
+
+    if (
+      !completedBooking
+      || ['cancelled', 'expired'].includes(completedBooking.status)
+      || (completedBooking.status !== 'pending' && completedBooking.status !== 'paid')
+      || ['refund_required', 'amount_mismatch'].includes(completedBooking.paymentStatus)
+      || (completedBooking.status !== 'paid' && bookingExpired(completedBooking))
+    ) {
+      try {
+        await payos.paymentRequests.cancel(payment.orderCode, 'Booking is no longer active')
+      } catch (error) {
+        console.error('Không thể hủy link PayOS của vé đã đóng:', error.code || error.message)
+      }
+      return response.status(410).json({ code: 'BOOKING_EXPIRED', error: 'Đơn hàng đã hết hạn hoặc đã bị hủy.' })
+    }
+    return response.json(completedBooking)
+  } catch (error) {
+    console.error('Không thể tạo link PayOS:', error.code || error.message)
+    try {
+      if (firestore) {
+        await firestore.runTransaction(async (transaction) => {
+          const document = await transaction.get(bookingReference)
+          if (!document.exists) return
+          const booking = document.data()
+          if (booking.payosPayment?.status !== 'CREATING') return
+          const orderReference = firestore.collection('payos_orders').doc(String(booking.payosPayment.orderCode))
+          const orderDocument = await transaction.get(orderReference)
+          transaction.update(bookingReference, {
+            paymentStatus: 'payment_creation_failed',
+            payosPayment: { ...booking.payosPayment, status: 'FAILED' },
+            updatedAt: new Date().toISOString(),
+          })
+          if (orderDocument.exists) transaction.update(orderReference, { status: 'FAILED' })
+        })
+      } else {
+        const booking = inMemoryBookings.get(bookingId)
+        if (booking?.payosPayment?.status === 'CREATING') {
+          const failedBooking = {
+            ...booking,
+            paymentStatus: 'payment_creation_failed',
+            payosPayment: { ...booking.payosPayment, status: 'FAILED' },
+            updatedAt: new Date().toISOString(),
+          }
+          inMemoryBookings.set(bookingId, failedBooking)
+          inMemoryPayOSOrders.set(booking.payosPayment.orderCode, {
+            ...inMemoryPayOSOrders.get(booking.payosPayment.orderCode),
+            status: 'FAILED',
+          })
+        }
+      }
+    } catch (stateError) {
+      console.error('Không thể lưu trạng thái lỗi tạo link PayOS:', stateError.code || stateError.message)
+    }
+    return response.status(502).json({
+      code: 'PAYOS_CREATE_FAILED',
+      error: 'Không thể tạo mã thanh toán PayOS. Đơn hàng vẫn đang giữ ghế đến thời hạn.',
+    })
+  }
+})
+
 app.post('/api/bookings/:id/payment/demo', requireAuth, async (request, response) => {
   const { outcome, method } = request.body || {}
   if (!['success', 'failure'].includes(outcome) || !demoPaymentMethods.has(method)) {
@@ -415,6 +897,7 @@ app.post('/api/bookings/:id/payment/demo', requireAuth, async (request, response
     }
     if (!booking) return response.status(404).json({ error: 'Không tìm thấy vé.' })
     if (booking.uid !== request.authUser.uid) return response.status(403).json({ error: 'Bạn không có quyền thanh toán vé này.' })
+    if (booking.paymentMode !== 'DEMO') return response.status(409).json({ error: 'Đơn hàng này không sử dụng thanh toán DEMO.' })
     if (booking.status === 'paid') {
       const paidBooking = Object.fromEntries(Object.entries(booking).filter(([key]) => key !== 'reference'))
       return response.json(paidBooking)
@@ -426,6 +909,9 @@ app.post('/api/bookings/:id/payment/demo', requireAuth, async (request, response
         const currentBooking = { id: currentDocument.id, ...currentDocument.data() }
         if (currentBooking.uid !== request.authUser.uid) {
           return { status: 403, body: { error: 'Bạn không có quyền thanh toán vé này.' } }
+        }
+        if (currentBooking.paymentMode !== 'DEMO') {
+          return { status: 409, body: { error: 'Đơn hàng này không sử dụng thanh toán DEMO.' } }
         }
         if (currentBooking.status === 'paid') return { status: 200, body: currentBooking }
         if (['cancelled', 'expired'].includes(currentBooking.status)) {
@@ -443,7 +929,7 @@ app.post('/api/bookings/:id/payment/demo', requireAuth, async (request, response
           }
         }
 
-        const isExpired = currentBooking.expiresAt && Date.parse(currentBooking.expiresAt) <= Date.now()
+        const isExpired = bookingExpired(currentBooking)
         const updatedAt = new Date().toISOString()
         if (isExpired) {
           transaction.update(booking.reference, { status: 'expired', paymentStatus: 'expired', updatedAt })
@@ -467,7 +953,7 @@ app.post('/api/bookings/:id/payment/demo', requireAuth, async (request, response
     if (['cancelled', 'expired'].includes(booking.status)) {
       return response.status(410).json({ code: 'BOOKING_EXPIRED', error: 'Đơn hàng đã hết hạn hoặc đã bị hủy. Vui lòng chọn lại ghế.' })
     }
-    if (booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now()) {
+    if (bookingExpired(booking)) {
       const updated = { status: 'expired', paymentStatus: 'expired', updatedAt: new Date().toISOString() }
       const expiredBooking = { ...booking, ...updated }
       inMemoryBookings.set(booking.id, expiredBooking)
@@ -486,6 +972,203 @@ app.post('/api/bookings/:id/payment/demo', requireAuth, async (request, response
   } catch (error) {
     console.error('Không thể xử lý thanh toán demo:', error.code || error.message)
     return response.status(500).json({ error: 'Không thể xử lý thanh toán mô phỏng.' })
+  }
+})
+
+app.post('/api/payments/payos/webhook', async (request, response) => {
+  if (!payos) return response.status(503).json({ error: 'PayOS chưa được cấu hình.' })
+  try {
+    const data = await payos.webhooks.verify(request.body)
+    if (data.code !== '00' || data.currency !== 'VND') {
+      return response.json({ success: true, ignored: true })
+    }
+    if (!firestore) return response.status(503).json({ error: 'Firestore chưa được cấu hình để nhận thanh toán PayOS.' })
+
+    const orderCode = Number(data.orderCode)
+    if (!Number.isSafeInteger(orderCode)) return response.status(400).json({ error: 'Mã đơn PayOS không hợp lệ.' })
+    const now = new Date().toISOString()
+
+    if (firestore) {
+      const orderReference = firestore.collection('payos_orders').doc(String(orderCode))
+      const result = await firestore.runTransaction(async (transaction) => {
+        const orderDocument = await transaction.get(orderReference)
+        if (!orderDocument.exists) return { result: 'unknown_order' }
+        const order = orderDocument.data()
+
+        const bookingReference = firestore.collection('bookings').doc(order.bookingId)
+        const bookingDocument = await transaction.get(bookingReference)
+        if (!bookingDocument.exists) return { result: 'missing_booking' }
+        const booking = { id: bookingDocument.id, ...bookingDocument.data() }
+        if (
+          booking.uid !== order.uid
+          || booking.paymentMode !== 'PAYOS'
+          || booking.payosPayment?.orderCode !== orderCode
+        ) {
+          return { result: 'booking_mismatch' }
+        }
+        if (order.paymentLinkId && data.paymentLinkId !== order.paymentLinkId) {
+          return { result: 'payment_link_mismatch' }
+        }
+        if (booking.payosPayment?.transactionReference === data.reference) return { result: 'duplicate' }
+        if (booking.status === 'paid') return { result: 'already_paid' }
+        if (booking.paymentStatus === 'refund_required') return { result: 'duplicate_late_payment' }
+        if (order.amount !== data.amount || booking.total !== data.amount || booking.payosPayment?.amount !== data.amount) {
+          const expired = bookingExpired(booking) || ['cancelled', 'expired'].includes(booking.status)
+          transaction.update(bookingReference, {
+            status: bookingExpired(booking) && booking.status === 'pending' ? 'expired' : booking.status,
+            paymentStatus: expired ? 'refund_required' : 'amount_mismatch',
+            payosPayment: {
+              ...booking.payosPayment,
+              status: 'AMOUNT_MISMATCH',
+              actualAmount: data.amount,
+              transactionReference: data.reference,
+              transactionDateTime: data.transactionDateTime,
+            },
+            updatedAt: now,
+          })
+          transaction.update(orderReference, {
+            status: expired ? 'REFUND_REQUIRED' : 'AMOUNT_MISMATCH',
+            paymentLinkId: data.paymentLinkId,
+            actualAmount: data.amount,
+            transactionReference: data.reference,
+            transactionDateTime: data.transactionDateTime,
+            updatedAt: now,
+          })
+          return { result: 'amount_mismatch' }
+        }
+        const lockReferences = (booking.seats || []).map((seat) => firestore.collection('seat_locks')
+          .doc(seatKey(booking.movieId, booking.date, booking.time, seat)))
+        const locks = await Promise.all(lockReferences.map((reference) => transaction.get(reference)))
+        const expired = bookingExpired(booking)
+          || ['cancelled', 'expired'].includes(booking.status)
+        const unavailable = locks.some((lock) => (
+          !lock.exists
+          || lock.data().bookingId !== booking.id
+          || !lock.data().expiresAt
+          || Date.parse(lock.data().expiresAt) <= Date.now()
+        ))
+        const paymentDetails = {
+          ...booking.payosPayment,
+          status: expired || unavailable ? 'PAID_LATE' : 'PAID',
+          transactionReference: data.reference,
+          transactionDateTime: data.transactionDateTime,
+          paymentLinkId: data.paymentLinkId,
+        }
+        if (expired || unavailable || booking.status !== 'pending') {
+          const nextStatus = bookingExpired(booking) && booking.status === 'pending' ? 'expired' : booking.status
+          transaction.update(bookingReference, {
+            status: nextStatus,
+            paymentStatus: 'refund_required',
+            payosPayment: paymentDetails,
+            updatedAt: now,
+          })
+          lockReferences.forEach((reference, index) => {
+            if (locks[index].exists && locks[index].data().bookingId === booking.id) transaction.delete(reference)
+          })
+          transaction.update(orderReference, {
+            status: 'REFUND_REQUIRED',
+            paymentLinkId: data.paymentLinkId,
+            transactionReference: data.reference,
+            transactionDateTime: data.transactionDateTime,
+            updatedAt: now,
+          })
+          return { result: 'late_payment' }
+        }
+
+        transaction.update(bookingReference, {
+          status: 'paid',
+          paymentStatus: 'paid',
+          paymentMode: 'PAYOS',
+          payosPayment: paymentDetails,
+          paidAt: now,
+          updatedAt: now,
+        })
+        lockReferences.forEach((reference) => transaction.update(reference, { expiresAt: null }))
+        transaction.update(orderReference, {
+          status: 'PAID',
+          paymentLinkId: data.paymentLinkId,
+          transactionReference: data.reference,
+          transactionDateTime: data.transactionDateTime,
+          updatedAt: now,
+        })
+        return { result: 'paid' }
+      })
+
+      if (result.result === 'amount_mismatch') {
+        console.error('Số tiền webhook PayOS không khớp booking:', orderCode)
+        return response.json({ success: true, result: result.result })
+      }
+      if (['booking_mismatch', 'payment_link_mismatch'].includes(result.result)) {
+        console.error('PayOS webhook không khớp đơn hàng:', result.result, orderCode)
+        return response.status(400).json({ error: 'Thông tin webhook không khớp đơn hàng.' })
+      }
+      return response.json({ success: true, result: result.result })
+    }
+
+    const order = inMemoryPayOSOrders.get(orderCode)
+    if (!order) return response.json({ success: true, ignored: true })
+    const booking = inMemoryBookings.get(order.bookingId)
+    if (!booking || booking.uid !== order.uid
+      || booking.paymentMode !== 'PAYOS' || booking.payosPayment?.orderCode !== orderCode
+      || (order.paymentLinkId && data.paymentLinkId !== order.paymentLinkId)) {
+      return response.status(400).json({ error: 'Thông tin webhook không khớp đơn hàng.' })
+    }
+    if (booking.payosPayment?.transactionReference === data.reference) {
+      return response.json({ success: true, result: 'duplicate' })
+    }
+    if (booking.status === 'paid') return response.json({ success: true, result: 'already_paid' })
+    if (booking.paymentStatus === 'refund_required') return response.json({ success: true, result: 'duplicate_late_payment' })
+    if (order.amount !== data.amount || booking.total !== data.amount || booking.payosPayment?.amount !== data.amount) {
+      const expired = bookingExpired(booking) || ['cancelled', 'expired'].includes(booking.status)
+      const mismatchBooking = {
+        ...booking,
+        status: bookingExpired(booking) && booking.status === 'pending' ? 'expired' : booking.status,
+        paymentStatus: expired ? 'refund_required' : 'amount_mismatch',
+        payosPayment: {
+          ...booking.payosPayment,
+          status: 'AMOUNT_MISMATCH',
+          actualAmount: data.amount,
+          transactionReference: data.reference,
+          transactionDateTime: data.transactionDateTime,
+        },
+        updatedAt: now,
+      }
+      inMemoryBookings.set(booking.id, mismatchBooking)
+      inMemoryPayOSOrders.set(orderCode, {
+        ...order,
+        status: expired ? 'REFUND_REQUIRED' : 'AMOUNT_MISMATCH',
+        actualAmount: data.amount,
+        transactionReference: data.reference,
+        transactionDateTime: data.transactionDateTime,
+      })
+      return response.json({ success: true, result: 'amount_mismatch' })
+    }
+    const expired = bookingExpired(booking) || ['cancelled', 'expired'].includes(booking.status)
+    const locksValid = !expired && booking.status === 'pending'
+    const paymentDetails = {
+      ...booking.payosPayment,
+      status: expired || !locksValid || booking.status !== 'pending' ? 'PAID_LATE' : 'PAID',
+      transactionReference: data.reference,
+      transactionDateTime: data.transactionDateTime,
+      paymentLinkId: data.paymentLinkId,
+    }
+    if (expired || !locksValid || booking.status !== 'pending') {
+      const nextStatus = bookingExpired(booking) && booking.status === 'pending' ? 'expired' : booking.status
+      const updated = { ...booking, status: nextStatus, paymentStatus: 'refund_required', payosPayment: paymentDetails, updatedAt: now }
+      inMemoryBookings.set(booking.id, updated)
+      inMemoryPayOSOrders.set(orderCode, { ...order, status: 'REFUND_REQUIRED', transactionReference: data.reference })
+      return response.json({ success: true, result: 'late_payment' })
+    }
+    const updated = { ...booking, status: 'paid', paymentStatus: 'paid', paymentMode: 'PAYOS', payosPayment: paymentDetails, paidAt: now, updatedAt: now }
+    inMemoryBookings.set(booking.id, updated)
+    inMemoryPayOSOrders.set(orderCode, { ...order, status: 'PAID', transactionReference: data.reference })
+    return response.json({ success: true, result: 'paid' })
+  } catch (error) {
+    console.error('Không thể xác minh webhook PayOS:', error.code || error.message)
+    const status = error instanceof WebhookError || error instanceof InvalidSignatureError ? 400 : 500
+    return response.status(status).json({
+      error: status === 400 ? 'Webhook PayOS không hợp lệ.' : 'Không thể xử lý webhook PayOS lúc này.',
+    })
   }
 })
 
@@ -528,7 +1211,7 @@ app.get('/api/admin/stats', requireAuth, requireAdmin, async (_request, response
       bookings: bookings.length,
       users,
       paidBookings: bookings.filter((booking) => booking.status === 'paid').length,
-      revenueDemo: bookings.filter((booking) => booking.status === 'paid').reduce((sum, booking) => sum + Number(booking.total || 0), 0),
+      revenue: bookings.filter((booking) => booking.status === 'paid').reduce((sum, booking) => sum + Number(booking.total || 0), 0),
     })
   } catch {
     response.status(500).json({ error: 'Không thể tải thống kê.' })
@@ -548,24 +1231,69 @@ app.get('/api/admin/bookings', requireAuth, requireAdmin, async (_request, respo
 })
 
 app.patch('/api/admin/bookings/:id', requireAuth, requireAdmin, async (request, response) => {
-  if (!['pending', 'paid', 'payment_failed', 'cancelled'].includes(request.body?.status)) {
+  if (!['pending', 'payment_failed', 'cancelled'].includes(request.body?.status)) {
     return response.status(400).json({ error: 'Trạng thái vé không hợp lệ.' })
   }
   if (firestore) {
     const reference = firestore.collection('bookings').doc(request.params.id)
-    const document = await reference.get()
-    if (!document.exists) return response.status(404).json({ error: 'Không tìm thấy vé.' })
-    await reference.update({ status: request.body.status, updatedAt: new Date().toISOString() })
-    if (request.body.status === 'cancelled') {
-      const booking = document.data()
-      await Promise.all((booking.seats || []).map((seat) => firestore.collection('seat_locks').doc(seatKey(booking.movieId, booking.date, booking.time, seat)).delete()))
+    const result = await firestore.runTransaction(async (transaction) => {
+      const document = await transaction.get(reference)
+      if (!document.exists) return { status: 404, body: { error: 'Không tìm thấy vé.' } }
+      const booking = { id: document.id, ...document.data() }
+      if (booking.status === 'paid') return { status: 409, body: { error: 'Không thể sửa trạng thái của vé đã thanh toán.' } }
+      if (['cancelled', 'expired'].includes(booking.status) && request.body.status !== 'cancelled') {
+        return { status: 409, body: { error: 'Không thể mở lại đơn hàng đã đóng.' } }
+      }
+
+      const updatedAt = new Date().toISOString()
+      const paymentStatus = request.body.status === 'cancelled'
+        ? (bookingExpired(booking) ? 'expired' : 'cancelled')
+        : request.body.status === 'payment_failed' ? 'failed' : 'pending'
+      const status = paymentStatus === 'expired' ? 'expired' : request.body.status
+      let lockReferences = []
+      let locks = []
+      if (request.body.status === 'cancelled') {
+        lockReferences = booking.seats.map((seat) => firestore.collection('seat_locks')
+          .doc(seatKey(booking.movieId, booking.date, booking.time, seat)))
+        locks = await Promise.all(lockReferences.map((lockReference) => transaction.get(lockReference)))
+      }
+      transaction.update(reference, { status, paymentStatus, updatedAt })
+      locks.forEach((lock, index) => {
+        if (lock.exists && lock.data().bookingId === booking.id) transaction.delete(lockReferences[index])
+      })
+      return { status: 200, body: { ...booking, status, paymentStatus, updatedAt } }
+    })
+    if (result.status === 200 && ['cancelled', 'expired'].includes(result.body.status)
+      && result.body.paymentMode === 'PAYOS'
+      && ['PENDING', 'CREATING', 'FAILED'].includes(result.body.payosPayment?.status) && payos) {
+      try {
+        await payos.paymentRequests.cancel(result.body.payosPayment.orderCode, 'Booking closed by administrator')
+      } catch (error) {
+        console.error('Không thể hủy link PayOS sau cập nhật Admin:', error.code || error.message)
+      }
     }
-    return response.json({ id: request.params.id, ...document.data(), status: request.body.status })
+    return response.status(result.status).json(result.body)
   }
   const booking = inMemoryBookings.get(request.params.id)
   if (!booking) return response.status(404).json({ error: 'Không tìm thấy vé.' })
-  const updated = { ...booking, status: request.body.status, updatedAt: new Date().toISOString() }
+  if (booking.status === 'paid') return response.status(409).json({ error: 'Không thể sửa trạng thái của vé đã thanh toán.' })
+  if (['cancelled', 'expired'].includes(booking.status) && request.body.status !== 'cancelled') {
+    return response.status(409).json({ error: 'Không thể mở lại đơn hàng đã đóng.' })
+  }
+  const paymentStatus = request.body.status === 'cancelled'
+    ? (bookingExpired(booking) ? 'expired' : 'cancelled')
+    : request.body.status === 'payment_failed' ? 'failed' : 'pending'
+  const status = paymentStatus === 'expired' ? 'expired' : request.body.status
+  const updated = { ...booking, status, paymentStatus, updatedAt: new Date().toISOString() }
   inMemoryBookings.set(request.params.id, updated)
+  if (['cancelled', 'expired'].includes(updated.status) && updated.paymentMode === 'PAYOS'
+    && ['PENDING', 'CREATING', 'FAILED'].includes(updated.payosPayment?.status) && payos) {
+    try {
+      await payos.paymentRequests.cancel(updated.payosPayment.orderCode, 'Booking closed by administrator')
+    } catch (error) {
+      console.error('Không thể hủy link PayOS sau cập nhật Admin:', error.code || error.message)
+    }
+  }
   return response.json(updated)
 })
 

@@ -3,6 +3,7 @@ import './App.css'
 import { AccountPage, AuthPage } from './AccountPages.jsx'
 import { useAuth } from './auth/AuthContext.jsx'
 import { authenticatedRequest } from './services/api.js'
+import QRCode from 'qrcode'
 import TrailerPlayer from './TrailerPlayer.jsx'
 import { getMovieTrailerSources } from './services/trailers.js'
 
@@ -273,8 +274,8 @@ function AdminPage({ user, onNavigate }) {
                   <article><span>Tổng phim</span><strong>{stats.movies}</strong></article>
                   <article><span>Tổng vé</span><strong>{stats.bookings}</strong></article>
                   <article><span>Tổng người dùng</span><strong>{stats.users}</strong></article>
-                  <article><span>Vé đã thanh toán demo</span><strong>{stats.paidBookings}</strong></article>
-                  <article><span>Doanh thu mô phỏng</span><strong>{Number(stats.revenueDemo).toLocaleString('vi-VN')}đ</strong></article>
+                  <article><span>Vé đã thanh toán</span><strong>{stats.paidBookings}</strong></article>
+                  <article><span>Doanh thu</span><strong>{Number(stats.revenue).toLocaleString('vi-VN')}đ</strong></article>
                 </div>
               )}
               {tab === 'movies' && (
@@ -308,7 +309,32 @@ function AdminPage({ user, onNavigate }) {
               )}
               {tab === 'bookings' && (
                 <div><h2>Quản lý đặt vé</h2><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Mã vé</th><th>Khách hàng</th><th>Phim / Suất</th><th>Ghế</th><th>Tổng</th><th>Trạng thái</th></tr></thead><tbody>
-                  {bookings.map((booking) => <tr key={booking.id}><td>{booking.id}</td><td>{booking.email || booking.uid}</td><td>{booking.movieTitle}<br />{booking.date} · {booking.time}</td><td>{booking.seats?.join(', ')}</td><td>{Number(booking.total || 0).toLocaleString('vi-VN')}đ</td><td><select value={booking.status} onChange={(event) => updateBooking(booking, event.target.value)}><option value="pending">Chờ thanh toán</option><option value="paid">Đã thanh toán demo</option><option value="payment_failed">Thất bại</option><option value="expired">Hết hạn</option><option value="cancelled">Đã hủy</option></select></td></tr>)}
+                  {bookings.map((booking) => (
+                    <tr key={booking.id}>
+                      <td>{booking.id}</td>
+                      <td>{booking.email || booking.uid}</td>
+                      <td>{booking.movieTitle}<br />{booking.date} · {booking.time}</td>
+                      <td>{booking.seats?.join(', ')}</td>
+                      <td>{Number(booking.total || 0).toLocaleString('vi-VN')}đ</td>
+                      <td>
+                        <select value={booking.status} disabled={booking.status === 'paid'} onChange={(event) => updateBooking(booking, event.target.value)}>
+                          <option value="pending">Chờ thanh toán</option>
+                          <option value="paid" disabled>Đã thanh toán (PayOS xác nhận)</option>
+                          <option value="payment_failed">Thất bại</option>
+                          <option value="expired">Hết hạn</option>
+                          <option value="cancelled">Đã hủy</option>
+                        </select>
+                        {booking.paymentStatus === 'refund_required' && (
+                          <small className="admin-payment-alert">
+                            Thanh toán muộn - cần xử lý hoàn tiền {booking.payosPayment?.transactionReference || ''}
+                          </small>
+                        )}
+                        {booking.paymentStatus === 'amount_mismatch' && (
+                          <small className="admin-payment-alert">Số tiền không khớp - cần kiểm tra</small>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody></table></div></div>
               )}
               {tab === 'users' && (
@@ -357,6 +383,8 @@ function App() {
   const [paymentSending, setPaymentSending] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState(DEMO_PAYMENT_METHODS[0].id)
   const [paymentResult, setPaymentResult] = useState('')
+  const [payosQrImage, setPayosQrImage] = useState('')
+  const [payosQrError, setPayosQrError] = useState('')
   const bookingRequestRef = useRef(false)
   const paymentRequestRef = useRef(false)
   const [adminAllowed, setAdminAllowed] = useState(null)
@@ -578,6 +606,101 @@ function App() {
     return () => { active = false }
   }, [bookingsAttempt, pathname, user])
 
+  useEffect(() => {
+    if (pathname !== '/payment-return') return undefined
+    const bookingId = new URLSearchParams(window.location.search).get('bookingId')
+    if (!bookingId || authLoading) return undefined
+    if (!user) {
+      navigate(`/login?returnTo=${encodeURIComponent(`${pathname}${window.location.search}`)}`)
+      return undefined
+    }
+
+    let active = true
+    setBookingError('')
+    authenticatedRequest(`/api/bookings/${encodeURIComponent(bookingId)}`, user)
+      .then((booking) => {
+        if (!active) return
+        setSavedBooking(booking)
+        setSelectedDate(booking.date)
+        setSelectedTime(booking.time)
+        setSelectedSeats(booking.seats || [])
+        const paymentFailed = ['payment_creation_failed', 'failed', 'amount_mismatch', 'cancelled'].includes(booking.paymentStatus)
+        setPaymentResult(booking.paymentStatus === 'refund_required'
+          ? 'late'
+          : ['expired', 'cancelled'].includes(booking.status)
+            ? 'expired'
+            : booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid'
+              ? 'success'
+              : paymentFailed ? 'failed' : 'pending')
+        if (paymentFailed) {
+          setBookingError(booking.paymentStatus === 'amount_mismatch'
+            ? 'Số tiền giao dịch không khớp đơn hàng. Vé chưa được xác nhận; vui lòng liên hệ rạp.'
+            : 'Giao dịch PayOS cần được kiểm tra hoặc khôi phục.')
+        }
+        setStep(booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid' ? 4 : 3)
+      })
+      .catch((error) => {
+        if (active) setBookingError(error.message || 'Không thể kiểm tra trạng thái đơn hàng.')
+      })
+    return () => { active = false }
+  }, [authLoading, pathname, user])
+
+  useEffect(() => {
+    const qrCode = savedBooking?.payosPayment?.qrCode
+    let active = true
+    setPayosQrImage('')
+    setPayosQrError('')
+    if (!qrCode) return () => { active = false }
+
+    QRCode.toDataURL(qrCode, { errorCorrectionLevel: 'M', margin: 1, width: 240 })
+      .then((image) => { if (active) setPayosQrImage(image) })
+      .catch((error) => {
+        if (active) setPayosQrError(error.message || 'Không thể tạo ảnh mã QR.')
+      })
+    return () => { active = false }
+  }, [savedBooking?.payosPayment?.qrCode])
+
+  useEffect(() => {
+    if (
+      step !== 3
+      || !user
+      || !savedBooking?.id
+      || savedBooking.paymentMode !== 'PAYOS'
+      || !['pending', 'creating', 'payment_creation_failed', 'failed'].includes(savedBooking.paymentStatus)
+    ) return undefined
+
+    let active = true
+    const refreshPaymentStatus = async () => {
+      try {
+        const booking = await authenticatedRequest(`/api/bookings/${encodeURIComponent(savedBooking.id)}`, user)
+        if (!active) return
+        setSavedBooking(booking)
+        if (booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid') {
+          setPaymentResult('success')
+          setStep(4)
+        } else if (booking.paymentStatus === 'refund_required') {
+          setPaymentResult('late')
+        } else if (['expired', 'cancelled'].includes(booking.status)) {
+          setPaymentResult('expired')
+        } else if (['payment_creation_failed', 'failed', 'amount_mismatch', 'cancelled', 'expired'].includes(booking.paymentStatus)) {
+          setPaymentResult('failed')
+          setBookingError(booking.paymentStatus === 'amount_mismatch'
+            ? 'Số tiền giao dịch không khớp đơn hàng. Vé chưa được xác nhận; vui lòng liên hệ rạp.'
+            : 'Giao dịch PayOS cần được kiểm tra hoặc khôi phục.')
+        }
+      } catch (error) {
+        if (active) setBookingError(error.message || 'Không thể kiểm tra trạng thái thanh toán.')
+      }
+    }
+
+    refreshPaymentStatus()
+    const interval = window.setInterval(refreshPaymentStatus, 4000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [savedBooking?.id, savedBooking?.paymentMode, savedBooking?.paymentStatus, step, user])
+
   const openBooking = (movie) => {
     setSelectedMovie(movie)
     setSelectedSeats([])
@@ -647,6 +770,7 @@ function App() {
       })
       setSavedBooking(booking)
       setPaymentResult('')
+      navigate(`/payment-return?bookingId=${encodeURIComponent(booking.id)}`)
       setStep(3)
     } catch (error) {
       setBookingError(error.message || 'Không thể lưu vé lúc này. Vui lòng thử lại.')
@@ -663,8 +787,53 @@ function App() {
     }
   }
 
+  const createPayOSPayment = async () => {
+    if (paymentRequestRef.current || !savedBooking?.id || savedBooking.paymentMode !== 'PAYOS') return
+    paymentRequestRef.current = true
+    setBookingError('')
+    setPaymentResult('processing')
+    setPaymentSending(true)
+    try {
+      const booking = await authenticatedRequest(`/api/bookings/${encodeURIComponent(savedBooking.id)}/payment/payos`, user, {
+        method: 'POST',
+      })
+      setSavedBooking(booking)
+      if (booking.status === 'paid' && booking.paymentMode === 'PAYOS' && booking.paymentStatus === 'paid') {
+        setPaymentResult('success')
+        setStep(4)
+      } else if (['payment_creation_failed', 'failed', 'amount_mismatch'].includes(booking.paymentStatus)) {
+        setPaymentResult('failed')
+        setBookingError(booking.paymentStatus === 'amount_mismatch'
+          ? 'Số tiền giao dịch không khớp đơn hàng. Vé chưa được xác nhận; vui lòng liên hệ rạp.'
+          : 'Không thể tạo hoặc hoàn tất giao dịch PayOS.')
+      } else {
+        setPaymentResult(booking.paymentStatus === 'creating' ? 'processing' : 'pending')
+      }
+    } catch (error) {
+      setBookingError(error.message || 'Không thể tạo mã thanh toán PayOS.')
+      setPaymentResult(error.code === 'BOOKING_EXPIRED' || error.status === 410
+        ? 'expired'
+        : error.code === 'SEAT_UNAVAILABLE'
+          ? 'unavailable'
+          : 'failed')
+      try {
+        const booking = await authenticatedRequest(`/api/bookings/${encodeURIComponent(savedBooking.id)}`, user)
+        setSavedBooking(booking)
+        if (booking.payosPayment?.qrCode && booking.paymentStatus === 'pending') {
+          setPaymentResult('pending')
+          setBookingError('')
+        }
+      } catch (statusError) {
+        setBookingError(`${error.message || 'Không thể tạo mã thanh toán PayOS.'} ${statusError.message || ''}`.trim())
+      }
+    } finally {
+      paymentRequestRef.current = false
+      setPaymentSending(false)
+    }
+  }
+
   const confirmDemoPayment = async (outcome = 'success') => {
-    if (paymentRequestRef.current || !savedBooking?.id) return
+    if (paymentRequestRef.current || !savedBooking?.id || savedBooking.paymentMode !== 'DEMO') return
     paymentRequestRef.current = true
     setBookingError('')
     setPaymentResult('processing')
@@ -811,6 +980,13 @@ function App() {
           onNavigate={navigate}
         />
       ))}
+
+      {pathname === '/payment-return' && !savedBooking && (
+        <div className={`page-state${bookingError ? ' error-state' : ''}`} role={bookingError ? 'alert' : 'status'}>
+          {bookingError || 'Đang kiểm tra trạng thái thanh toán PayOS…'}
+          {bookingError && <button type="button" onClick={() => window.location.reload()}>Thử lại</button>}
+        </div>
+      )}
 
       {isAdminPage && (
         authLoading || !user ? (
@@ -1079,7 +1255,7 @@ function App() {
                 <p>Khám phá phim đang chiếu và chọn chỗ ngồi cho buổi xem tiếp theo.</p>
               </div>
               <div><strong>Khám phá</strong><button onClick={() => scrollToHomeSection('home-now-showing')}>Phim đang chiếu</button><button onClick={() => scrollToHomeSection('home-upcoming')}>Phim sắp chiếu</button><button onClick={() => scrollToHomeSection('home-schedule')}>Lịch chiếu</button></div>
-              <div><strong>Hỗ trợ</strong><span>Thông tin liên hệ chưa được cấu hình.</span><span>Thanh toán mô phỏng DEMO</span></div>
+              <div><strong>Hỗ trợ</strong><span>Thông tin liên hệ chưa được cấu hình.</span><span>Thanh toán QR PayOS / DEMO</span></div>
               <div><strong>CINEPULSE</strong><span>Không thu tiền thật</span></div>
             </footer>
           </>
@@ -1235,51 +1411,99 @@ function App() {
             </section>
 
             <section className="payment-methods">
-              <span className="eyebrow red">THANH TOÁN MÔ PHỎNG</span>
-              <h2>Chọn phương thức</h2>
-              <p className="payment-demo-note">DEMO · Không kết nối ngân hàng, không trừ tiền thật và không yêu cầu thông tin bí mật.</p>
-              <div className="payment-method-list" role="group" aria-label="Phương thức thanh toán DEMO">
-                {DEMO_PAYMENT_METHODS.map((method, index) => (
+              {savedBooking.paymentMode === 'PAYOS' ? (
+                <>
+                  <span className="eyebrow red">THANH TOÁN PAYOS</span>
+                  <h2>Quét mã QR chuyển khoản</h2>
+                  <p className="payment-demo-note">Chỉ vé có webhook PayOS hợp lệ mới được xác nhận. Không đóng trang trong khi hệ thống chờ kết quả.</p>
+                  {savedBooking.payosPayment?.qrCode
+                    && !['expired', 'unavailable', 'late'].includes(paymentResult)
+                    && !['CANCELLED', 'EXPIRED', 'FAILED', 'PAID'].includes(savedBooking.payosPayment.status) ? (
+                    <div className="payos-qr-panel">
+                      {payosQrImage
+                        ? <img className="payos-qr-image" src={payosQrImage} alt={savedBooking.payosPayment.qrCodeType === 'checkout_url' ? 'Mã QR mở trang thanh toán PayOS' : 'Mã QR chuyển khoản PayOS'} />
+                        : payosQrError
+                          ? <p className="payment-status failed" role="alert">{payosQrError}</p>
+                          : <p className="payment-status processing" role="status">Đang tạo mã QR…</p>}
+                      <dl className="payos-payment-details">
+                        {savedBooking.payosPayment.accountName && <div><dt>Chủ tài khoản</dt><dd>{savedBooking.payosPayment.accountName}</dd></div>}
+                        {savedBooking.payosPayment.bin && <div><dt>Mã ngân hàng</dt><dd>{savedBooking.payosPayment.bin}</dd></div>}
+                        {savedBooking.payosPayment.accountNumber && <div><dt>Số tài khoản</dt><dd>{savedBooking.payosPayment.accountNumber}</dd></div>}
+                        <div><dt>Số tiền</dt><dd>{Number(savedBooking.payosPayment.amount).toLocaleString('vi-VN')}đ</dd></div>
+                        <div><dt>Nội dung chuyển khoản</dt><dd>{savedBooking.payosPayment.description}</dd></div>
+                        <div><dt>Mã đơn PayOS</dt><dd>{savedBooking.payosPayment.orderCode}</dd></div>
+                      </dl>
+                      {savedBooking.payosPayment.checkoutUrl && (
+                        <a className="payos-checkout-link" href={savedBooking.payosPayment.checkoutUrl} target="_blank" rel="noreferrer">
+                          Mở trang thanh toán PayOS
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <button className="primary payment-submit" type="button" disabled={paymentSending || ['expired', 'unavailable'].includes(paymentResult) || ['CANCELLED', 'EXPIRED', 'PAID'].includes(savedBooking.payosPayment?.status)} onClick={createPayOSPayment}>
+                      {paymentSending ? 'Đang kiểm tra PayOS…' : savedBooking.payosPayment ? 'Kiểm tra / khôi phục QR' : 'Tạo mã QR thanh toán'}
+                    </button>
+                  )}
+                  {paymentResult === 'processing' && <p className="payment-status processing" role="status">Đang khởi tạo giao dịch…</p>}
+                  {paymentResult === 'pending' && <p className="payment-status processing" role="status">Đang chờ PayOS xác nhận. Trạng thái sẽ tự cập nhật.</p>}
+                  {paymentResult === 'failed' && bookingError && <p className="payment-status failed" role="alert">{bookingError}</p>}
+                  {paymentResult === 'late' && <p className="payment-status failed" role="alert">PayOS đã nhận khoản tiền sau khi đơn hàng không còn hợp lệ. Vé chưa được xác nhận; vui lòng liên hệ rạp để được hỗ trợ hoàn tiền.</p>}
+                  {paymentResult === 'expired' && (
+                    <div className="payment-status failed" role="alert"><strong>Đơn hàng đã hết hạn</strong><p>{bookingError || 'Thời gian giữ ghế 15 phút đã kết thúc.'}</p><button className="secondary" type="button" onClick={returnToSeats}>Chọn lại ghế</button></div>
+                  )}
+                  {paymentResult === 'unavailable' && (
+                    <div className="payment-status failed" role="alert"><strong>Không thể tiếp tục đơn hàng</strong><p>{bookingError}</p><button className="secondary" type="button" onClick={returnToSeats}>Quay lại chọn ghế</button></div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="eyebrow red">THANH TOÁN MÔ PHỎNG</span>
+                  <h2>Chọn phương thức</h2>
+                  <p className="payment-demo-note">DEMO · Không kết nối ngân hàng, không trừ tiền thật và không yêu cầu thông tin bí mật.</p>
+                  <div className="payment-method-list" role="group" aria-label="Phương thức thanh toán DEMO">
+                    {DEMO_PAYMENT_METHODS.map((method, index) => (
+                      <button
+                        className={`payment-method${paymentMethod === method.id ? ' selected' : ''}`}
+                        type="button"
+                        key={method.id}
+                        aria-pressed={paymentMethod === method.id}
+                        disabled={paymentSending}
+                        onClick={() => {
+                          setPaymentMethod(method.id)
+                          setBookingError('')
+                          if (paymentResult === 'failed') setPaymentResult('')
+                        }}
+                      >
+                        <span className="payment-method-icon">{['↗', '◈', '▤'][index]}</span>
+                        <span><strong>{method.title}</strong><small>DEMO</small></span>
+                        <i aria-hidden="true">{paymentMethod === method.id ? '✓' : ''}</i>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="payment-method-info">
+                    <strong>{DEMO_PAYMENT_METHODS.find((method) => method.id === paymentMethod)?.title}</strong>
+                    <p>{DEMO_PAYMENT_METHODS.find((method) => method.id === paymentMethod)?.detail}</p>
+                  </div>
+                  {paymentResult === 'processing' && <p className="payment-status processing" role="status">Đang xử lý thanh toán DEMO…</p>}
+                  {paymentResult === 'failed' && bookingError && <p className="payment-status failed" role="alert">{bookingError}</p>}
+                  {paymentResult === 'expired' && (
+                    <div className="payment-status failed" role="alert"><strong>Đơn hàng đã hết hạn</strong><p>{bookingError}</p><button className="secondary" type="button" onClick={returnToSeats}>Chọn lại ghế</button></div>
+                  )}
+                  {paymentResult === 'unavailable' && (
+                    <div className="payment-status failed" role="alert"><strong>Ghế không còn được giữ</strong><p>{bookingError}</p><button className="secondary" type="button" onClick={returnToSeats}>Quay lại chọn ghế</button></div>
+                  )}
                   <button
-                    className={`payment-method${paymentMethod === method.id ? ' selected' : ''}`}
+                    className="primary payment-submit"
                     type="button"
-                    key={method.id}
-                    aria-pressed={paymentMethod === method.id}
-                    disabled={paymentSending}
-                    onClick={() => {
-                      setPaymentMethod(method.id)
-                      setBookingError('')
-                      if (paymentResult === 'failed') setPaymentResult('')
-                    }}
+                    disabled={paymentSending || paymentResult === 'expired' || paymentResult === 'unavailable'}
+                    onClick={() => confirmDemoPayment('success')}
                   >
-                    <span className="payment-method-icon">{['↗', '◈', '▤'][index]}</span>
-                    <span><strong>{method.title}</strong><small>DEMO</small></span>
-                    <i aria-hidden="true">{paymentMethod === method.id ? '✓' : ''}</i>
+                    {paymentSending ? 'Đang xử lý…' : 'Thanh toán ngay'}
                   </button>
-                ))}
-              </div>
-              <div className="payment-method-info">
-                <strong>{DEMO_PAYMENT_METHODS.find((method) => method.id === paymentMethod)?.title}</strong>
-                <p>{DEMO_PAYMENT_METHODS.find((method) => method.id === paymentMethod)?.detail}</p>
-              </div>
-              {paymentResult === 'processing' && <p className="payment-status processing" role="status">Đang xử lý thanh toán DEMO…</p>}
-              {paymentResult === 'failed' && bookingError && <p className="payment-status failed" role="alert">{bookingError}</p>}
-              {paymentResult === 'expired' && (
-                <div className="payment-status failed" role="alert"><strong>Đơn hàng đã hết hạn</strong><p>{bookingError}</p><button className="secondary" type="button" onClick={returnToSeats}>Chọn lại ghế</button></div>
-              )}
-              {paymentResult === 'unavailable' && (
-                <div className="payment-status failed" role="alert"><strong>Ghế không còn được giữ</strong><p>{bookingError}</p><button className="secondary" type="button" onClick={returnToSeats}>Quay lại chọn ghế</button></div>
-              )}
-              <button
-                className="primary payment-submit"
-                type="button"
-                disabled={paymentSending || paymentResult === 'expired' || paymentResult === 'unavailable'}
-                onClick={() => confirmDemoPayment('success')}
-              >
-                {paymentSending ? 'Đang xử lý…' : 'Thanh toán ngay'}
-              </button>
-              {paymentResult !== 'expired' && paymentResult !== 'unavailable' && (
-                <button className="payment-failure-action" type="button" disabled={paymentSending} onClick={() => confirmDemoPayment('failure')}>Mô phỏng giao dịch thất bại</button>
+                  {paymentResult !== 'expired' && paymentResult !== 'unavailable' && (
+                    <button className="payment-failure-action" type="button" disabled={paymentSending} onClick={() => confirmDemoPayment('failure')}>Mô phỏng giao dịch thất bại</button>
+                  )}
+                </>
               )}
               <button className="payment-back" type="button" disabled={paymentSending} onClick={returnToSeats}>{paymentSending ? 'Đang giải phóng ghế…' : '← Quay lại chọn ghế'}</button>
             </section>
@@ -1291,16 +1515,20 @@ function App() {
         <section className="success-page">
           <div className="success-card">
             <div className="success-icon"><Icon name="ticket" size={34} /></div>
-            <span className="eyebrow red">THANH TOÁN DEMO THÀNH CÔNG</span>
+            <span className="eyebrow red">{savedBooking?.paymentMode === 'PAYOS' ? 'PAYOS ĐÃ XÁC NHẬN THANH TOÁN' : 'THANH TOÁN DEMO THÀNH CÔNG'}</span>
             <h2>Chúc bạn xem phim vui vẻ!</h2>
-            <p>Đây là giao dịch mô phỏng, không trừ tiền thật. Vé đã được lưu vào lịch sử tài khoản.</p>
+            <p>{savedBooking?.paymentMode === 'PAYOS'
+              ? 'Thanh toán đã được xác nhận từ webhook PayOS hợp lệ. Vé đã được lưu vào lịch sử tài khoản.'
+              : 'Đây là giao dịch mô phỏng, không trừ tiền thật. Vé đã được lưu vào lịch sử tài khoản.'}</p>
             <div className="success-ticket">
-              <b>{activeMovie?.title || selectedMovie?.title}</b>
+              <b>{savedBooking?.movieTitle || activeMovie?.title || selectedMovie?.title}</b>
               <span>{formatBookingDate(selectedDate)} · {selectedTime} · Ghế {selectedSeats.join(', ')}</span>
               <span>{savedBooking?.cinemaName || 'CINEPULSE Landmark'} · {savedBooking?.roomName || 'Rạp 5'}</span>
               {savedBooking?.id && <small>Mã đặt vé: {savedBooking.id}</small>}
-              <small>Phương thức: {DEMO_PAYMENT_METHODS.find((method) => method.id === savedBooking?.paymentMethod)?.title || 'DEMO'}</small>
-              <small>Trạng thái: DEMO SUCCESS</small>
+              <small>Phương thức: {savedBooking?.paymentMode === 'PAYOS'
+                ? `Chuyển khoản PayOS · ${savedBooking.payosPayment?.transactionReference || ''}`
+                : DEMO_PAYMENT_METHODS.find((method) => method.id === savedBooking?.paymentMethod)?.title || 'DEMO'}</small>
+              <small>Trạng thái: {savedBooking?.paymentMode === 'PAYOS' ? 'PAYOS CONFIRMED' : 'DEMO SUCCESS'}</small>
               <strong>{Number(savedBooking?.total || 0).toLocaleString('vi-VN')}đ</strong>
             </div>
             <div className="confirmation-actions">

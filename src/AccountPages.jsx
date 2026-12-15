@@ -203,7 +203,7 @@ export function AccountPage({ page, bookings, loading, error, onRetry, onSignOut
                           <h2>{booking.movieTitle || `Phim ${booking.movieId}`}</h2>
                           <p>{booking.date} · {booking.time} · Ghế {booking.seats.join(', ')}</p>
                           <small>Đặt lúc {dateLabel(booking.createdAt)}</small>
-                          <small> · {booking.status === 'paid' ? 'Đã thanh toán DEMO' : booking.status === 'cancelled' ? 'Đã hủy' : booking.status === 'expired' ? 'Đơn hàng hết hạn' : booking.status === 'payment_failed' ? 'Thanh toán thất bại' : 'Chờ thanh toán'}</small>
+                          <small> · {booking.paymentStatus === 'refund_required' ? 'Thanh toán muộn - cần hỗ trợ' : booking.paymentStatus === 'amount_mismatch' ? 'Sai số tiền - cần hỗ trợ' : booking.paymentStatus === 'payment_creation_failed' ? 'Không tạo được link thanh toán' : booking.status === 'paid' ? (booking.paymentMode === 'PAYOS' ? 'Đã thanh toán PayOS' : 'Đã thanh toán DEMO') : booking.status === 'cancelled' ? 'Đã hủy' : booking.status === 'expired' ? 'Đơn hàng hết hạn' : booking.status === 'payment_failed' ? 'Thanh toán thất bại' : 'Chờ thanh toán'}</small>
                         </div>
                         <div className="history-item-actions">
                           <strong>{Number(booking.total || 0).toLocaleString('vi-VN')}đ</strong>
@@ -217,7 +217,7 @@ export function AccountPage({ page, bookings, loading, error, onRetry, onSignOut
                             <p><b>Suất chiếu:</b> {booking.time}</p>
                             <p><b>Ghế:</b> {booking.seats.join(', ')}</p>
                             <p><b>Tổng tiền:</b> {Number(booking.total || 0).toLocaleString('vi-VN')}đ</p>
-                            <p><b>Phương thức:</b> {booking.paymentMethod === 'bank_transfer_demo' ? 'Chuyển khoản DEMO' : booking.paymentMethod === 'wallet_demo' ? 'Ví điện tử DEMO' : booking.paymentMethod === 'card_demo' ? 'Thẻ ngân hàng DEMO' : 'Chưa thanh toán'}</p>
+                            <p><b>Phương thức:</b> {booking.paymentMode === 'PAYOS' ? 'Chuyển khoản PayOS' : booking.paymentMethod === 'bank_transfer_demo' ? 'Chuyển khoản DEMO' : booking.paymentMethod === 'wallet_demo' ? 'Ví điện tử DEMO' : booking.paymentMethod === 'card_demo' ? 'Thẻ ngân hàng DEMO' : 'Chưa thanh toán'}</p>
                             <p><b>Mã đặt vé:</b> {booking.id}</p>
                           </div>
                         )}

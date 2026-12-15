@@ -2,7 +2,7 @@
 
 ## 1. Giới thiệu
 
-CINEPULSE là website đặt vé xem phim trực tuyến được xây dựng cho đồ án môn học/tiểu luận Công nghệ thông tin. Hệ thống cho phép người dùng xem phim, chọn suất chiếu, chọn ghế, đặt vé và thanh toán mô phỏng.
+CINEPULSE là website đặt vé xem phim trực tuyến được xây dựng cho đồ án môn học/tiểu luận Công nghệ thông tin. Hệ thống cho phép người dùng xem phim, chọn suất chiếu, chọn ghế, đặt vé và thanh toán QR qua PayOS.
 
 ## 2. Mục tiêu
 
@@ -11,7 +11,7 @@ CINEPULSE là website đặt vé xem phim trực tuyến được xây dựng ch
 - Cho phép đăng ký, đăng nhập và xem lịch sử đặt vé.
 - Lưu vé và kiểm tra ghế đã đặt qua backend.
 - Cung cấp trang quản trị đơn giản.
-- Dùng thanh toán DEMO, không trừ tiền thật.
+- Tạo thanh toán QR ngân hàng qua PayOS; giữ luồng DEMO khi PayOS chưa được cấu hình.
 
 ## 3. Công nghệ
 
@@ -131,8 +131,9 @@ Có thể dùng `FIREBASE_SERVICE_ACCOUNT_JSON` thay cho đường dẫn file, n
 5. Kiểm tra tổng tiền.
 6. Chưa đăng nhập thì chuyển sang trang đăng nhập.
 7. Xác nhận đặt vé.
-8. Thanh toán mô phỏng.
-9. Vé được lưu theo tài khoản và xuất hiện trong lịch sử.
+8. Quét QR và thanh toán trong thời hạn giữ ghế 15 phút.
+9. Webhook đã xác minh chữ ký PayOS mới xác nhận vé và ghi nhận thanh toán.
+10. Vé được lưu theo tài khoản và xuất hiện trong lịch sử.
 
 Backend kiểm tra lại ghế trước khi lưu vé. Ghế đã đặt không thể chọn lại.
 
@@ -150,18 +151,34 @@ Hoặc dùng custom claim `admin: true` qua Firebase Admin SDK.
 
 Sau khi đăng nhập bằng tài khoản Admin, truy cập trang `/admin` để quản lý dữ liệu cơ bản.
 
-## 11. Thanh toán DEMO
+## 11. Thanh toán PayOS
 
-Thanh toán trong CINEPULSE chỉ mô phỏng trạng thái vé:
+Backend dùng `@payos/node` 2.0.6. Số tiền được tính ở backend theo giá cố định 95.000 VNĐ/ghế; mã đơn hàng PayOS và thông tin thanh toán được lưu cùng booking trong Firestore. Chỉ webhook được xác minh bằng `payos.webhooks.verify()` mới được phép chuyển booking PayOS sang `paid`; thông tin redirect từ trình duyệt không xác nhận giao dịch.
 
-- Chờ thanh toán.
-- Thanh toán DEMO thành công.
-- Thanh toán DEMO thất bại.
-- Hết hạn sau 15 phút nếu chưa hoàn tất; ghế được giải phóng để người khác chọn.
+Trên Render, thêm các biến môi trường backend:
 
-Người dùng có thể chọn chuyển khoản, ví điện tử hoặc thẻ ở chế độ DEMO. Website không kết nối ngân hàng, ví điện tử hoặc cổng thanh toán thật; không nhập số thẻ, mật khẩu hay OTP. Giá vé và tổng tiền được tính ở backend, còn phương thức DEMO và trạng thái được lưu cùng vé trong Firestore.
+```text
+PAYOS_CLIENT_ID=
+PAYOS_API_KEY=
+PAYOS_CHECKSUM_KEY=
+FRONTEND_URL=https://dat-ve-xem-phim-one.vercel.app
+```
 
-## 12. Kiểm tra
+Ba biến PayOS lấy từ kênh thanh toán trong PayOS và phải được giữ bí mật. Không đặt chúng trong biến `VITE_*`, frontend hoặc kho mã nguồn. `FRONTEND_URL` dùng để tạo URL quay về; nếu bỏ trống, backend dùng website production đã cấu hình mặc định.
+
+Trong cấu hình webhook của kênh PayOS, đăng ký URL công khai:
+
+```text
+https://dat-ve-xem-phim-9ror.onrender.com/api/payments/payos/webhook
+```
+
+PayOS phải truy cập được endpoint này qua HTTPS. Khi đủ cả ba credentials, booking mới dùng PayOS; nếu khai báo thiếu credential, backend từ chối thanh toán thay vì tự chuyển về DEMO. Chế độ DEMO vẫn được giữ cho các booking mang `paymentMode: DEMO` để không mất luồng kiểm tra cũ. Không xác nhận giao dịch chuyển tiền thật chỉ để thử nghiệm.
+
+## 12. Thanh toán DEMO
+
+Khi chưa có biến PayOS, booking mới dùng chế độ DEMO để duy trì khả năng kiểm tra luồng đặt vé mà không chuyển tiền thật. Khi có đủ credentials, booking mới chuyển sang PayOS; booking DEMO cũ vẫn chỉ có thể thanh toán qua endpoint DEMO. Không nhập số thẻ, mật khẩu hay OTP vào chế độ DEMO.
+
+## 13. Kiểm tra
 
 ```bash
 npm run lint
@@ -174,6 +191,8 @@ Khi Firebase đã cấu hình, cần kiểm tra:
 - Đăng nhập và đăng xuất.
 - Đặt vé bằng tài khoản.
 - Lịch sử và chi tiết vé.
-- Thanh toán demo.
+- Tạo mã QR PayOS bằng thông tin sandbox/test channel.
+- Xác minh webhook, thanh toán lặp và booking hết hạn.
+- Thanh toán DEMO khi PayOS chưa được cấu hình.
 - Hai người không thể đặt trùng ghế.
 - Trang Admin chỉ truy cập được với tài khoản Admin.
